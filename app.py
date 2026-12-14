@@ -7908,122 +7908,227 @@ elif st.session_state["active_panel"] == "Medical Report":
     else:
         st.session_state["p2_patient_context"] = {"mode": "GENERAL", "member_id": None, "name": "General Patient"}
 
-    # ----------------- STEP 1 & 2: UPLOAD & OCR EXTRACTION -----------------
-    if p2_cur_step < 3:
-        st.markdown("""
-        <style>
-        /* Force equal height on Medical Report columns & cards in both light & dark mode */
-        div[data-testid="stHorizontalBlock"]:has(.st-key-med_report_upload_card),
-        div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-med_report_upload_card"]),
-        div[data-testid="stHorizontalBlock"]:has(.st-key-med_report_ocr_card),
-        div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-med_report_ocr_card"]) {
-            align-items: stretch !important;
-        }
-        div[data-testid="stHorizontalBlock"]:has(.st-key-med_report_upload_card) > div[data-testid="column"],
-        div[data-testid="stHorizontalBlock"]:has(.st-key-med_report_upload_card) > div[data-testid="stColumn"],
-        div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-med_report_upload_card"]) > div[data-testid="column"],
-        div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-med_report_upload_card"]) > div[data-testid="stColumn"] {
-            display: flex !important;
-            flex-direction: column !important;
-            height: 100% !important;
-        }
-        div[data-testid="stHorizontalBlock"]:has(.st-key-med_report_upload_card) > div[data-testid="column"] > div[data-testid="stVerticalBlock"],
-        div[data-testid="stHorizontalBlock"]:has(.st-key-med_report_upload_card) > div[data-testid="stColumn"] > div[data-testid="stVerticalBlock"],
-        div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-med_report_upload_card"]) > div[data-testid="column"] > div[data-testid="stVerticalBlock"],
-        div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-med_report_upload_card"]) > div[data-testid="stColumn"] > div[data-testid="stVerticalBlock"] {
-            display: flex !important;
-            flex-direction: column !important;
-            flex: 1 1 100% !important;
-            height: 100% !important;
-        }
-        div[data-testid="stHorizontalBlock"]:has(.st-key-med_report_upload_card) [data-testid="stLayoutWrapper"],
-        div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-med_report_upload_card"]) [data-testid="stLayoutWrapper"] {
-            display: flex !important;
-            flex-direction: column !important;
-            flex: 1 1 100% !important;
-            height: 100% !important;
-        }
-        div[data-testid="stHorizontalBlock"]:has(.st-key-med_report_upload_card) [data-testid="stVerticalBlockBorderWrapper"],
-        div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-med_report_upload_card"]) [data-testid="stVerticalBlockBorderWrapper"] {
-            display: flex !important;
-            flex-direction: column !important;
-            flex: 1 1 100% !important;
-            height: 100% !important;
-        }
-        .st-key-med_report_upload_card,
-        .st-key-med_report_ocr_card,
-        div[class*="st-key-med_report_upload_card"],
-        div[class*="st-key-med_report_ocr_card"] {
-            height: 100% !important;
-            min-height: 100% !important;
-            display: flex !important;
-            flex-direction: column !important;
-            flex: 1 1 100% !important;
-            box-sizing: border-box !important;
-            border-radius: 14px !important;
-        }
-        .st-key-med_report_upload_card > div[data-testid="stVerticalBlock"],
-        .st-key-med_report_ocr_card > div[data-testid="stVerticalBlock"],
-        div[class*="st-key-med_report_upload_card"] > div[data-testid="stVerticalBlock"],
-        div[class*="st-key-med_report_ocr_card"] > div[data-testid="stVerticalBlock"] {
-            height: 100% !important;
-            display: flex !important;
-            flex-direction: column !important;
-            flex: 1 1 100% !important;
-        }
-        .st-key-med_report_upload_card .stButton,
-        div[class*="st-key-med_report_upload_card"] .stButton {
-            margin-top: auto !important;
-            padding-top: 10px !important;
-        }
-        .st-key-med_report_ocr_card [data-testid="stTextArea"],
-        div[class*="st-key-med_report_ocr_card"] [data-testid="stTextArea"],
-        .st-key-med_report_ocr_card .stTextArea,
-        div[class*="st-key-med_report_ocr_card"] .stTextArea {
-            flex: 1 1 auto !important;
-            display: flex !important;
-            flex-direction: column !important;
-            height: 100% !important;
-            margin-bottom: 0 !important;
-        }
-        .st-key-med_report_ocr_card [data-testid="stTextArea"] > div,
-        div[class*="st-key-med_report_ocr_card"] [data-testid="stTextArea"] > div {
-            flex: 1 1 auto !important;
-            height: 100% !important;
-            display: flex !important;
-            flex-direction: column !important;
-        }
-        .st-key-med_report_ocr_card textarea,
-        div[class*="st-key-med_report_ocr_card"] textarea {
-            flex: 1 1 auto !important;
-            height: 100% !important;
-            min-height: 180px !important;
-            box-sizing: border-box !important;
-            resize: none !important;
-        }
-        .st-key-med_report_upload_card,
-        .st-key-med_report_ocr_card {
-            height: 100% !important;
-            min-height: 100% !important;
-            display: flex !important;
-            flex-direction: column !important;
-        }
-        div[data-testid="stHorizontalBlock"] > div:has(> .st-key-med_report_upload_card),
-        div[data-testid="stHorizontalBlock"] > div:has(> .st-key-med_report_ocr_card) {
-            display: flex !important;
-            align-items: stretch !important;
-            height: 100% !important;
-        }
-        </style>
-        """, unsafe_allow_html=True)
-        col_p2_1, col_p2_2 = st.columns([1, 1], gap="medium")
+    # ----------------- STEP 1: UPLOAD & PATIENT PROFILE ONLY -----------------
+    if p2_cur_step == 1:
+        with st.container(key="med_report_upload_card", border=True):
+            safe_markdown(f"""
+            <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 12px;">
+                <div style="width: 40px; height: 40px; border-radius: 12px; background: rgba(37, 99, 235, 0.1); display: flex; align-items: center; justify-content: center;">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                        <polyline points="14 2 14 8 20 8"/>
+                        <line x1="16" y1="13" x2="8" y2="13"/>
+                        <line x1="16" y1="17" x2="8" y2="17"/>
+                    </svg>
+                </div>
+                <div>
+                    <b style="font-size: 1.05rem; color: var(--mm-text-primary); display: block;">{T.get("p2_doc_upload_title", "Step 1: Document Upload & Patient Profile")}</b>
+                    <span style="font-size: 0.80rem; color: var(--mm-text-secondary);">{T.get("p2_doc_upload_sub", "Upload your medical reports, X-rays, or prescriptions, add optional clinical context, and click Analyze Medical Document.")}</span>
+                </div>
+            </div>
+            """)
 
-        with col_p2_1:
-            with st.container(key="med_report_upload_card", border=True):
-                safe_markdown(f"""
-                <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 12px;">
-                    <div style="width: 40px; height: 40px; border-radius: 12px; background: rgba(37, 99, 235, 0.1); display: flex; align-items: center; justify-content: center;">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            # Multilingual supported documents guide line
+            if lang_code == "hi":
+                _supported_title = "ऑटो-डिटेक्शन सक्रिय (बिना किसी चयन के)"
+                _supported_badge = "सभी मेडिकल दस्तावेज़ समर्थित"
+                _supported_text = (
+                    "<b>आप निम्न मेडिकल दस्तावेज़ स्कैन करवा सकते हैं:</b><br/>"
+                    "<b>ब्लड व पैथोलॉजी लैब रिपोर्ट्स</b> (CBC, LFT, KFT, लिपिड, थायरॉइड, शुगर, यूरिन टेस्ट)<br/>"
+                    "<b>डॉक्टर का पर्चा / प्रिस्क्रिप्शन</b> (हस्तलिखित व डिजिटल पर्चे, दवा चार्ट)<br/>"
+                    "<b>डायग्नोस्टिक इमेजिंग व एक्स-रे</b> (चेस्ट एक्स-रे, हड्डी/फ्रैक्चर एक्स-रे, सीटी स्कैन, एमआरआई, अल्ट्रासाउंड)<br/>"
+                    "<b>अस्पताल डिस्चार्ज समरी व क्लिनिकल रिपोर्ट्स</b>"
+                )
+            elif lang_code == "gu":
+                _supported_title = "ઓટો-ડિટેક્શન સક્રિય (કોઈપણ પસંદગી વગર)"
+                _supported_badge = "તમામ મેડિકલ દસ્તાવેજો સપોર્ટેડ"
+                _supported_text = (
+                    "<b>તમે નીચેના મેડિકલ દસ્તાવેજો સ્કેન કરાવી શકો છો:</b><br/>"
+                    "<b>બ્લડ અને પેથોલોજી લેબ રિપોર્ટ્સ</b> (CBC, LFT, KFT, લિપિડ, થાઇરોઇડ, ડાયાબિટીસ)<br/>"
+                    "<b>ડૉક્ટર પ્રિસ્ક્રિપ્શન</b> (હાથથી લખેલ કે ડિજિટલ પર્ચી, દવા ચાર્ટ)<br/>"
+                    "<b>ડાયગ્નોસ્ટિક ઇમેજિંગ અને એક્સ-રે</b> (છાતીનો એક્સ-રે, હાડકાંનો એક્સ-રે, સીટી સ્કેન, એમઆરઆઈ, સોનોગ્રાફી)<br/>"
+                    "<b>હોસ્પિટલ ડિસ્ચાર્જ સમરી અને ક્લિનિકલ રિપોર્ટ્સ</b>"
+                )
+            else:
+                _supported_title = "Smart Auto-Detection Enabled"
+                _supported_badge = "Auto-Scans All Types"
+                _supported_text = (
+                    "<b>Supported Medical Documents for Instant Scanning:</b><br/>"
+                    "<b>Blood & Pathology Lab Reports</b> (CBC, LFT, KFT, Lipid Profile, Thyroid, HbA1c, Urine Analysis)<br/>"
+                    "<b>Doctor Prescriptions</b> (Handwritten & Printed Rx, Medication Schedules, Drug Charts)<br/>"
+                    "<b>Diagnostic Imaging & Scans</b> (Chest X-Rays, Bone/Joint X-Rays, CT Scans, MRI, Ultrasound / USG)<br/>"
+                    "<b>Hospital Discharge Summaries & Clinical Reports</b>"
+                )
+
+            safe_markdown(f"""
+            <div style="background: rgba(37, 99, 235, 0.05); border: 1.2px solid rgba(37, 99, 235, 0.22); border-radius: 12px; padding: 12px 14px; margin: 4px 0 14px 0;">
+                <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
+                    <span style="font-size: 0.78rem; font-weight: 800; color: #2563EB; text-transform: uppercase; letter-spacing: 0.5px; display: inline-flex; align-items: center; gap: 5px;">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+                        {_supported_title}
+                    </span>
+                    <span style="font-size: 0.70rem; color: #059669; font-weight: 700; background: rgba(16, 185, 129, 0.12); padding: 2px 8px; border-radius: 99px; border: 1px solid rgba(16, 185, 129, 0.3);">
+                        ● {_supported_badge}
+                    </span>
+                </div>
+                <div style="font-size: 0.80rem; color: var(--mm-text-secondary); line-height: 1.5;">
+                    {_supported_text}
+                </div>
+            </div>
+            """)
+
+            uploaded_docs = st.file_uploader(
+                "Upload or Drag and Drop Medical Documents (Multiple Files Supported)",
+                type=["pdf", "png", "jpg", "jpeg"],
+                accept_multiple_files=True,
+                key=f"p2_doc_uploader_{st.session_state.get('p2_uploader_version', 0)}",
+                help="Supports multiple PDF, PNG, JPG, JPEG files (Max 200MB each)"
+            )
+
+            existing_staged_files = st.session_state.get("p2_uploaded_files_data", [])
+            if uploaded_docs:
+                cur_staged_sig = "|".join(f"{f.name}:{f.size}" for f in uploaded_docs)
+                if cur_staged_sig != st.session_state.get("p2_staged_files_sig", ""):
+                    st.session_state["p2_staged_files_sig"] = cur_staged_sig
+                    st.session_state["p2_ocr_ready"] = False
+                    st.session_state["p2_uploaded_files_data"] = []
+                    st.session_state["p2_cached_doc_text"] = ""
+
+            age_opts = ["Adult", "Senior (60+)", "Pediatric (0-18)"]
+            gen_opts = ["Male", "Female", "Other"]
+            saved_age_idx = age_opts.index(st.session_state.get("p2_age")) if st.session_state.get("p2_age") in age_opts else 0
+            saved_gen_idx = gen_opts.index(st.session_state.get("p2_gender")) if st.session_state.get("p2_gender") in gen_opts else 0
+
+            d_col1, d_col2 = st.columns(2)
+            with d_col1:
+                age_for_report = st.selectbox(f"{T.get('label_age_group', 'Age Group')}", age_opts, index=saved_age_idx)
+            with d_col2:
+                gender_for_report = st.selectbox(f"{T.get('label_gender', 'Biological Gender')}", gen_opts, index=saved_gen_idx)
+            st.session_state["p2_age"] = age_for_report
+            st.session_state["p2_gender"] = gender_for_report
+
+            user_clinical_note = st.text_area(
+                T.get("label_report_clinical_note", "Optional Clinical Context / Pain Area / Doctor Remarks (Any Language)"),
+                value=st.session_state.get("p2_user_note_raw", ""),
+                placeholder="Optional: e.g. Right leg pain / possible bone crack, or Hindi/Gujarati me likhein (doctor ne kya kaha, kaha dard hai)...",
+                key=f"p2_user_note_input_{st.session_state.get('p2_uploader_version', 0)}",
+                height=90,
+                help="Any language input is automatically translated to clinical English before analysis and included in the medical report."
+            )
+            st.session_state["p2_user_note_raw"] = user_clinical_note
+
+            # Preview newly selected files OR previously loaded files (when returning via Back button)
+            preview_items = []
+            if uploaded_docs:
+                for uf in uploaded_docs:
+                    preview_items.append({"name": uf.name, "size": uf.size, "ext": uf.name.lower().rsplit(".", 1)[-1] if "." in uf.name else "", "src": uf})
+            elif existing_staged_files:
+                for ef in existing_staged_files:
+                    preview_items.append({"name": ef.get("name", "Document"), "size": ef.get("size", 0), "ext": ef.get("ext", ""), "src": ef.get("bytes")})
+
+            if preview_items:
+                total_kb = round(sum(p["size"] for p in preview_items) / 1024, 1)
+                names_preview = ", ".join(p["name"] for p in preview_items[:3])
+                if len(preview_items) > 3:
+                    names_preview += f" (+{len(preview_items) - 3} more)"
+                st.markdown(f"""
+                <div class="mm-card" style="margin-top: 8px; margin-bottom: 10px; border: 1.5px solid #3B82F6; padding: 12px 14px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                        <b style="font-size: 0.90rem; color: var(--mm-text-primary);">{T.get('doc_preview_title', 'Uploaded Document Preview')} ({len(preview_items)} file(s)) — {html.escape(names_preview)}</b>
+                        <span class="mm-badge mm-badge-info">{total_kb} KB total</span>
+                    </div>
+                """, unsafe_allow_html=True)
+
+                img_previews = [p for p in preview_items if p["ext"] in ("png", "jpg", "jpeg") and p["src"] is not None]
+                pdf_previews = [p for p in preview_items if p["ext"] == "pdf"]
+
+                if img_previews:
+                    cols_per_row = min(len(img_previews), 4)
+                    for row_start in range(0, len(img_previews), cols_per_row):
+                        row_cols = st.columns(cols_per_row)
+                        for col_idx, img_p in enumerate(img_previews[row_start:row_start + cols_per_row]):
+                            with row_cols[col_idx]:
+                                st.image(img_p["src"], caption=f"{img_p['name']} ({round(img_p['size'] / 1024, 1)} KB)", width=180)
+
+                for pdf_p in pdf_previews:
+                    st.markdown(f"""
+                    <div style="background: rgba(59, 130, 246, 0.08); border-radius: 8px; padding: 10px; margin-bottom: 6px; text-align: center; color: var(--mm-text-primary);">
+                        <b>PDF Ready:</b> {html.escape(pdf_p['name'])} ({round(pdf_p['size'] / 1024, 1)} KB)
+                    </div>
+                    """, unsafe_allow_html=True)
+                st.markdown("</div>", unsafe_allow_html=True)
+
+            st.markdown("<div style='height: 6px;'></div>", unsafe_allow_html=True)
+            analyze_doc_btn = st.button(
+                T.get("btn_analyze_doc", "Analyze Medical Document"),
+                key="btn_p2_step1_analyze",
+                type="primary",
+                use_container_width=True
+            )
+
+        if analyze_doc_btn:
+            if not uploaded_docs and not existing_staged_files:
+                st.error(f" {T.get('err_no_doc_uploaded', 'Please upload one or more medical report, X-ray/MRI, or prescription documents (PDF or Image) before clicking Analyze.')}")
+            else:
+                if uploaded_docs:
+                    per_file_cache = st.session_state.get("p2_per_file_ocr_cache", {})
+                    if not isinstance(per_file_cache, dict):
+                        per_file_cache = {}
+                    uploaded_files_data = []
+                    extracted_segments = []
+                    for idx_doc, up_file in enumerate(uploaded_docs, 1):
+                        doc_cache_key = f"{up_file.name}_{up_file.size}"
+                        file_bytes = up_file.getvalue()
+                        cached_item_text = per_file_cache.get(doc_cache_key)
+                        if cached_item_text is None:
+                            with st.spinner(f"Extracting clinical text from {up_file.name} ({idx_doc}/{len(uploaded_docs)})..."):
+                                try:
+                                    up_file.seek(0)
+                                except Exception:
+                                    pass
+                                cached_item_text = extract_text_from_file(up_file) or ""
+                            per_file_cache[doc_cache_key] = cached_item_text
+                        uploaded_files_data.append({
+                            "name": up_file.name,
+                            "size": up_file.size,
+                            "ext": up_file.name.lower().rsplit(".", 1)[-1] if "." in up_file.name else "",
+                            "bytes": file_bytes,
+                            "text": cached_item_text,
+                            "cache_key": doc_cache_key,
+                        })
+                        if cached_item_text.strip():
+                            extracted_segments.append(f"=== Document {idx_doc}: {up_file.name} ===\n{cached_item_text.strip()}")
+                    st.session_state["p2_per_file_ocr_cache"] = per_file_cache
+                    st.session_state["p2_uploaded_files_data"] = uploaded_files_data
+                    doc_text_stream = "\n\n".join(extracted_segments)
+                    st.session_state["p2_cached_doc_text"] = doc_text_stream
+                    st.session_state["p2_doc_text_stream"] = doc_text_stream
+
+                raw_note = str(st.session_state.get("p2_user_note_raw", "") or "").strip()
+                translated_note = ""
+                if raw_note:
+                    with st.spinner("Translating patient clinical notes into English..."):
+                        note_res = translate_clinical_note_to_english(raw_note)
+                        translated_note = str(note_res.get("english") or raw_note).strip()
+                st.session_state["p2_user_note_en"] = translated_note
+                st.session_state["p2_ocr_ready"] = True
+                st.session_state["p2_step"] = 2
+                st.rerun()
+
+    # ----------------- STEP 2: ANALYSIS (OCR TEXT STREAM & EXTRACTION ONLY) -----------------
+    elif p2_cur_step == 2:
+        uploaded_files_data = st.session_state.get("p2_uploaded_files_data", [])
+        raw_extracted = st.session_state.get("p2_cached_doc_text", "")
+        age_for_report = st.session_state.get("p2_age", "Adult")
+        gender_for_report = st.session_state.get("p2_gender", "Male")
+        trans_note_en = str(st.session_state.get("p2_user_note_en", "") or "").strip()
+
+        with st.container(key="med_report_ocr_card", border=True):
+            safe_markdown(f"""
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; flex-wrap: wrap; gap: 8px;">
+                <div style="display: flex; align-items: center; gap: 12px;">
+                    <div style="width: 40px; height: 40px; border-radius: 12px; background: rgba(16, 185, 129, 0.1); display: flex; align-items: center; justify-content: center;">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                             <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
                             <polyline points="14 2 14 8 20 8"/>
                             <line x1="16" y1="13" x2="8" y2="13"/>
@@ -8031,241 +8136,74 @@ elif st.session_state["active_panel"] == "Medical Report":
                         </svg>
                     </div>
                     <div>
-                        <b style="font-size: 1.0rem; color: var(--mm-text-primary); display: block;">{T.get("p2_doc_upload_title", "Document Upload & Patient Profile")}</b>
-                        <span style="font-size: 0.80rem; color: var(--mm-text-secondary);">{T.get("p2_doc_upload_sub", "Upload any medical report, prescription, or scan for instant AI auto-detection.")}</span>
+                        <b style="font-size: 1.05rem; color: var(--mm-text-primary); display: block;">{T.get("p2_ocr_title", "OCR Text Stream & Extraction")}</b>
+                        <span style="font-size: 0.80rem; color: var(--mm-text-secondary);">{T.get("p2_ocr_sub", "Review the extracted clinical text stream below, then click 'Final Result' to generate your diagnostic report.")}</span>
                     </div>
                 </div>
-                """)
+                <span style="background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.4); color: #059669; font-weight: 700; font-size: 0.72rem; padding: 4px 12px; border-radius: 20px; display: inline-flex; align-items: center; gap: 6px;">
+                    <span style="width: 7px; height: 7px; border-radius: 50%; background: #10B981; display: inline-block;"></span>
+                    {len(uploaded_files_data)} DOCUMENT(S) EXTRACTED
+                </span>
+            </div>
+            <div class="mm-ocr-info-banner" style="font-size: 0.78rem; color: var(--mm-info-banner-color, #1D4ED8); background: var(--mm-info-banner-bg, #EFF6FF); border: 1px solid var(--mm-info-banner-border, #BFDBFE); border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; display: flex; align-items: center; gap: 8px;">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="10"/>
+                    <line x1="12" y1="16" x2="12" y2="12"/>
+                    <line x1="12" y1="8" x2="12.01" y2="8"/>
+                </svg>
+                <span>{T.get("p2_ocr_tip", "Read-only copyable OCR text stream extracted from your uploaded files. Click 'Final Result' below when ready.")}</span>
+            </div>
+            """)
 
-                # Multilingual supported documents guide line
-                if lang_code == "hi":
-                    _supported_title = "ऑटो-डिटेक्शन सक्रिय (बिना किसी चयन के)"
-                    _supported_badge = "सभी मेडिकल दस्तावेज़ समर्थित"
-                    _supported_text = (
-                        "<b>आप निम्न मेडिकल दस्तावेज़ स्कैन करवा सकते हैं:</b><br/>"
-                        "<b>ब्लड व पैथोलॉजी लैब रिपोर्ट्स</b> (CBC, LFT, KFT, लिपिड, थायरॉइड, शुगर, यूरिन टेस्ट)<br/>"
-                        "<b>डॉक्टर का पर्चा / प्रिस्क्रिप्शन</b> (हस्तलिखित व डिजिटल पर्चे, दवा चार्ट)<br/>"
-                        "<b>डायग्नोस्टिक इमेजिंग व एक्स-रे</b> (चेस्ट एक्स-रे, हड्डी/फ्रैक्चर एक्स-रे, सीटी स्कैन, एमआरआई, अल्ट्रासाउंड)<br/>"
-                        "<b>अस्पताल डिस्चार्ज समरी व क्लिनिकल रिपोर्ट्स</b>"
-                    )
-                elif lang_code == "gu":
-                    _supported_title = "ઓટો-ડિટેક્શન સક્રિય (કોઈપણ પસંદગી વગર)"
-                    _supported_badge = "તમામ મેડિકલ દસ્તાવેજો સપોર્ટેડ"
-                    _supported_text = (
-                        "<b>તમે નીચેના મેડિકલ દસ્તાવેજો સ્કેન કરાવી શકો છો:</b><br/>"
-                        "<b>બ્લડ અને પેથોલોજી લેબ રિપોર્ટ્સ</b> (CBC, LFT, KFT, લિપિડ, થાઇરોઇડ, ડાયાબિટીસ)<br/>"
-                        "<b>ડૉક્ટર પ્રિસ્ક્રિપ્શન</b> (હાથથી લખેલ કે ડિજિટલ પર્ચી, દવા ચાર્ટ)<br/>"
-                        "<b>ડાયગ્નોસ્ટિક ઇમેજિંગ અને એક્સ-રે</b> (છાતીનો એક્સ-રે, હાડકાંનો એક્સ-રે, સીટી સ્કેન, એમઆરઆઈ, સોનોગ્રાફી)<br/>"
-                        "<b>હોસ્પિટલ ડિસ્ચાર્જ સમરી અને ક્લિનિકલ રિપોર્ટ્સ</b>"
-                    )
-                else:
-                    _supported_title = "Smart Auto-Detection Enabled"
-                    _supported_badge = "Auto-Scans All Types"
-                    _supported_text = (
-                        "<b>Supported Medical Documents for Instant Scanning:</b><br/>"
-                        "<b>Blood & Pathology Lab Reports</b> (CBC, LFT, KFT, Lipid Profile, Thyroid, HbA1c, Urine Analysis)<br/>"
-                        "<b>Doctor Prescriptions</b> (Handwritten & Printed Rx, Medication Schedules, Drug Charts)<br/>"
-                        "<b>Diagnostic Imaging & Scans</b> (Chest X-Rays, Bone/Joint X-Rays, CT Scans, MRI, Ultrasound / USG)<br/>"
-                        "<b>Hospital Discharge Summaries & Clinical Reports</b>"
-                    )
-
-                safe_markdown(f"""
-                <div style="background: rgba(37, 99, 235, 0.05); border: 1.2px solid rgba(37, 99, 235, 0.22); border-radius: 12px; padding: 12px 14px; margin: 4px 0 14px 0;">
-                    <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
-                        <span style="font-size: 0.78rem; font-weight: 800; color: #2563EB; text-transform: uppercase; letter-spacing: 0.5px; display: inline-flex; align-items: center; gap: 5px;">
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
-                            {_supported_title}
-                        </span>
-                        <span style="font-size: 0.70rem; color: #059669; font-weight: 700; background: rgba(16, 185, 129, 0.12); padding: 2px 8px; border-radius: 99px; border: 1px solid rgba(16, 185, 129, 0.3);">
-                            ● {_supported_badge}
-                        </span>
-                    </div>
-                    <div style="font-size: 0.80rem; color: var(--mm-text-secondary); line-height: 1.5;">
-                        {_supported_text}
-                    </div>
-                </div>
-                """)
-
-                uploaded_docs = st.file_uploader(
-                    "Upload or Drag and Drop Medical Documents (Multiple Files Supported)",
-                    type=["pdf", "png", "jpg", "jpeg"],
-                    accept_multiple_files=True,
-                    key=f"p2_doc_uploader_{st.session_state.get('p2_uploader_version', 0)}",
-                    help="Supports multiple PDF, PNG, JPG, JPEG files (Max 200MB each)"
+            if raw_extracted and raw_extracted.strip():
+                st.text_area(
+                    "Extracted OCR Text Stream",
+                    value=raw_extracted,
+                    height=260,
+                    disabled=True,
+                    label_visibility="collapsed"
                 )
-
-                cur_staged_sig = "|".join(f"{f.name}:{f.size}" for f in (uploaded_docs or []))
-                if cur_staged_sig != st.session_state.get("p2_staged_files_sig", ""):
-                    st.session_state["p2_staged_files_sig"] = cur_staged_sig
-                    st.session_state["p2_ocr_ready"] = False
-                    st.session_state["p2_uploaded_files_data"] = []
-                    st.session_state["p2_cached_doc_text"] = ""
-
-                if uploaded_docs and st.session_state.get("p2_step", 1) == 1:
-                    st.session_state["p2_step"] = 2
-                elif not uploaded_docs and st.session_state.get("p2_step", 1) == 2:
-                    st.session_state["p2_ocr_ready"] = False
-
-                d_col1, d_col2 = st.columns(2)
-                with d_col1:
-                    age_for_report = st.selectbox(f"{T.get('label_age_group', 'Age Group')}", ["Adult", "Senior (60+)", "Pediatric (0-18)"], index=0)
-                with d_col2:
-                    gender_for_report = st.selectbox(f"{T.get('label_gender', 'Biological Gender')}", ["Male", "Female", "Other"], index=0)
-
-                user_clinical_note = st.text_area(
-                    T.get("label_report_clinical_note", "Optional Clinical Context / Pain Area / Doctor Remarks (Any Language)"),
-                    value=st.session_state.get("p2_user_note_raw", ""),
-                    placeholder="Optional: e.g. Right leg pain / possible bone crack, or Hindi/Gujarati me likhein (doctor ne kya kaha, kaha dard hai)...",
-                    key=f"p2_user_note_input_{st.session_state.get('p2_uploader_version', 0)}",
-                    height=82,
-                    help="Any language input is automatically translated to clinical English before analysis and included in the medical report."
-                )
-                st.session_state["p2_user_note_raw"] = user_clinical_note
-
-                st.markdown("<div style='height: 6px;'></div>", unsafe_allow_html=True)
-                analyze_doc_btn = st.button(T.get("btn_analyze_doc", "Analyze the Report"), type="primary", use_container_width=True)
-
-        final_result_btn = False
-        with col_p2_2:
-            with st.container(key="med_report_ocr_card", border=True):
-                ocr_is_ready = bool(uploaded_docs and st.session_state.get("p2_ocr_ready", False))
-                badge_label_ocr = (
-                    f"{len(uploaded_docs)} DOCUMENT(S) EXTRACTED" if ocr_is_ready
-                    else (f"{len(uploaded_docs)} FILE(S) READY — CLICK ANALYZE" if uploaded_docs else "AWAITING FILE")
-                )
-                safe_markdown(f"""
-                <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; flex-wrap: wrap; gap: 8px;">
-                    <div style="display: flex; align-items: center; gap: 12px;">
-                        <div style="width: 40px; height: 40px; border-radius: 12px; background: rgba(16, 185, 129, 0.1); display: flex; align-items: center; justify-content: center;">
-                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-                                <polyline points="14 2 14 8 20 8"/>
-                                <line x1="16" y1="13" x2="8" y2="13"/>
-                                <line x1="16" y1="17" x2="8" y2="17"/>
-                            </svg>
-                        </div>
-                        <div>
-                            <b style="font-size: 1.0rem; color: var(--mm-text-primary); display: block;">{T.get("p2_ocr_title", "OCR Text Stream & Extraction")}</b>
-                            <span style="font-size: 0.80rem; color: var(--mm-text-secondary);">{T.get("p2_ocr_sub", "Add optional note on the left, click 'Analyze the Report', review OCR text, then click 'Final Result'.")}</span>
-                        </div>
-                    </div>
-                    <span style="background: {'rgba(16, 185, 129, 0.12)' if uploaded_docs else 'rgba(16, 185, 129, 0.08)'}; border: 1px solid {'rgba(16, 185, 129, 0.4)' if uploaded_docs else 'rgba(16, 185, 129, 0.25)'}; color: #059669; font-weight: 700; font-size: 0.72rem; padding: 4px 12px; border-radius: 20px; display: inline-flex; align-items: center; gap: 6px;">
-                        <span style="width: 7px; height: 7px; border-radius: 50%; background: #10B981; display: inline-block;"></span>
-                        {badge_label_ocr}
+            elif any(f.get("ext") in ("png", "jpg", "jpeg") for f in uploaded_files_data):
+                safe_markdown("""
+                <div style="background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.35); border-radius: 8px; padding: 18px; margin-top: 4px; min-height: 110px; display: flex; flex-direction: column; justify-content: center; text-align: center; align-items: center;">
+                    <b style="color: #2563EB; font-size: 0.96rem; margin-bottom: 6px;">Medical Image(s) Ready for Visual Scan Analysis</b>
+                    <span style="font-size: 0.84rem; color: var(--mm-text-secondary); line-height: 1.5; max-width: 560px; margin: 0 auto;">
+                        Minimal printed text detected on scan image film(s) (e.g., X-Ray / MRI / Scan). Click <b>Final Result</b> below to run DocMindX Vision Red-Circle Localization &amp; Zoom Inspection.
                     </span>
                 </div>
-                <div class="mm-ocr-info-banner" style="font-size: 0.78rem; color: var(--mm-info-banner-color, #1D4ED8); background: var(--mm-info-banner-bg, #EFF6FF); border: 1px solid var(--mm-info-banner-border, #BFDBFE); border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; display: flex; align-items: center; gap: 8px;">
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                        <circle cx="12" cy="12" r="10"/>
-                        <line x1="12" y1="16" x2="12" y2="12"/>
-                        <line x1="12" y1="8" x2="12.01" y2="8"/>
-                    </svg>
-                    <span>{T.get("p2_ocr_tip", "After clicking 'Analyze the Report', extracted OCR text will appear here. Then click 'Final Result' below to generate the complete report.")}</span>
+                """)
+            else:
+                safe_markdown("""
+                <div style="background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 8px; padding: 16px; margin-top: 4px; min-height: 100px; display: flex; flex-direction: column; justify-content: center; text-align: center; align-items: center;">
+                    <b style="color: #EF4444; font-size: 0.95rem; margin-bottom: 6px;">No Valid Medical Text Detected</b>
+                    <span style="font-size: 0.84rem; color: var(--mm-text-secondary); line-height: 1.5; max-width: 520px; margin: 0 auto;">
+                        The uploaded PDF does not contain readable clinical parameters. Please go Back and upload a clearer document or add your clinical note.
+                    </span>
                 </div>
                 """)
 
-                uploaded_files_data = st.session_state.get("p2_uploaded_files_data", []) if uploaded_docs else []
-                raw_extracted = st.session_state.get("p2_cached_doc_text", "") if ocr_is_ready else ""
-                doc_text_stream = ""
-
-                if uploaded_docs and ocr_is_ready:
-                    if raw_extracted and raw_extracted.strip():
-                        doc_text_stream = st.text_area(
-                            "Extracted OCR Text Stream",
-                            value=raw_extracted,
-                            height=180,
-                            disabled=True,
-                            label_visibility="collapsed"
-                        )
-                    elif any(f.get("ext") in ("png", "jpg", "jpeg") for f in uploaded_files_data):
-                        safe_markdown("""
-                        <div style="background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.35); border-radius: 8px; padding: 14px; margin-top: 4px; min-height: 90px; display: flex; flex-direction: column; justify-content: center; text-align: center; align-items: center;">
-                            <b style="color: #2563EB; font-size: 0.92rem; margin-bottom: 6px;">Medical Image(s) Staged for Visual Scan Analysis</b>
-                            <span style="font-size: 0.82rem; color: var(--mm-text-secondary); line-height: 1.45; max-width: 460px; margin: 0 auto;">
-                                Minimal printed text detected on scan image film(s). Click <b>Final Result</b> below to run DocMindX Vision Red-Circle Localization & Zoom Inspection.
-                            </span>
-                        </div>
-                        """)
-                    else:
-                        safe_markdown("""
-                        <div style="background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 8px; padding: 16px; margin-top: 4px; min-height: 100px; display: flex; flex-direction: column; justify-content: center; text-align: center; align-items: center;">
-                            <b style="color: #EF4444; font-size: 0.95rem; margin-bottom: 8px; display: flex; align-items: center; justify-content: center; gap: 6px;">
-                                No Valid Medical Text Detected
-                            </b>
-                            <span style="font-size: 0.84rem; color: var(--mm-text-secondary); line-height: 1.5; max-width: 480px; margin: 0 auto;">
-                                The uploaded PDF does not contain readable clinical parameters. Please upload a clearer medical document or add your clinical note before continuing.
-                            </span>
-                        </div>
-                        """)
-
-                    _trans_note_preview = str(st.session_state.get("p2_user_note_en", "") or "").strip()
-                    if _trans_note_preview:
-                        safe_markdown(f"""
-                        <div style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.35); border-radius: 8px; padding: 8px 12px; margin-top: 8px; font-size: 0.80rem; color: var(--mm-text-primary);">
-                            <b style="color: #059669;">Clinical Note Prepared (English):</b> {html.escape(_trans_note_preview)}
-                        </div>
-                        """)
-
-                    st.markdown("<div style='height: 8px;'></div>", unsafe_allow_html=True)
-                    final_result_btn = st.button(
-                        T.get("btn_final_result", "Final Result ->"),
-                        key="btn_p2_final_result",
-                        type="primary",
-                        use_container_width=True
-                    )
-                elif uploaded_docs:
-                    st.text_area(
-                        "Extracted OCR Text Stream",
-                        value="",
-                        placeholder=f"{len(uploaded_docs)} file(s) staged. First add any optional pain/doctor details in the text box on the left, then click 'Analyze the Report' to extract OCR details.",
-                        height=180,
-                        disabled=True,
-                        label_visibility="collapsed"
-                    )
-                else:
-                    st.session_state["p2_uploaded_files_data"] = []
-                    st.text_area(
-                        "Extracted OCR Text Stream",
-                        value="",
-                        placeholder="No document uploaded yet. Upload files & add optional note on the left, then click 'Analyze the Report'...",
-                        height=180,
-                        disabled=True,
-                        label_visibility="collapsed"
-                    )
-
-        # Side-by-side Live Document Preview Card (Rendered if files are uploaded)
-        if uploaded_docs:
-            total_kb = round(sum(f.size for f in uploaded_docs) / 1024, 1)
-            names_preview = ", ".join(f.name for f in uploaded_docs[:3])
-            if len(uploaded_docs) > 3:
-                names_preview += f" (+{len(uploaded_docs) - 3} more)"
-            st.markdown(f"""
-            <div class="mm-card" style="margin-top: 4px; border: 1.5px solid #3B82F6;">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-                    <b style="font-size: 0.95rem; color: var(--mm-text-primary);"> {T.get('doc_preview_title', 'Live Uploaded Document Preview')} ({len(uploaded_docs)} file(s)) — {html.escape(names_preview)}</b>
-                    <span class="mm-badge mm-badge-info">{total_kb} KB total</span>
+            if trans_note_en:
+                safe_markdown(f"""
+                <div style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.35); border-radius: 8px; padding: 10px 14px; margin-top: 10px; font-size: 0.82rem; color: var(--mm-text-primary);">
+                    <b style="color: #059669;">Clinical Context Translated (English):</b> {html.escape(trans_note_en)}
                 </div>
-            """, unsafe_allow_html=True)
+                """)
 
-            img_docs = [f for f in uploaded_docs if f.name.lower().endswith((".png", ".jpg", ".jpeg"))]
-            pdf_docs = [f for f in uploaded_docs if f.name.lower().endswith(".pdf")]
-
-            if img_docs:
-                cols_per_row = min(len(img_docs), 3)
-                for row_start in range(0, len(img_docs), cols_per_row):
-                    row_cols = st.columns(cols_per_row)
-                    for col_idx, img_f in enumerate(img_docs[row_start:row_start + cols_per_row]):
-                        with row_cols[col_idx]:
-                            st.image(img_f, caption=f"{img_f.name} ({round(img_f.size / 1024, 1)} KB)", use_container_width=True)
-
-            for pdf_f in pdf_docs:
-                st.markdown(f"""
-                <div style="background: rgba(59, 130, 246, 0.08); border-radius: 8px; padding: 12px; margin-bottom: 6px; text-align: center; color: var(--mm-text-primary);">
-                    <b>PDF Document Preview:</b> {html.escape(pdf_f.name)} ({round(pdf_f.size / 1024, 1)} KB)<br/>
-                    <span style="font-size: 0.78rem; color: var(--mm-text-secondary);">Native PDF text stream processed by DocMindX OCR Engine.</span>
-                </div>
-                """, unsafe_allow_html=True)
-            st.markdown("</div>", unsafe_allow_html=True)
+            st.markdown("<div style='height: 12px;'></div>", unsafe_allow_html=True)
+            s2_btn_col1, s2_btn_col2 = st.columns([1, 2], gap="medium")
+            with s2_btn_col1:
+                back_to_step1_btn = st.button(
+                    T.get("btn_back_upload", "← Back: Upload & Profile"),
+                    key="btn_p2_back_to_upload",
+                    use_container_width=True
+                )
+            with s2_btn_col2:
+                final_result_btn = st.button(
+                    T.get("btn_final_result", "Final Result ->"),
+                    key="btn_p2_final_result",
+                    type="primary",
+                    use_container_width=True
+                )
 
         # BioPortal Clinical Ontology Lookup (Contained in clean expandable drawer)
         with st.expander(" " + T.get("p2_bioportal_title", "BioPortal Clinical Ontology Lookup"), expanded=False):
@@ -8407,54 +8345,11 @@ elif st.session_state["active_panel"] == "Medical Report":
                     else:
                         st.info(f"No direct ontology mapping found for '{active_bp_query}'. Try searching for generic condition or medication names.")
 
-        # Step 2A: Clicking "Analyze the Report" extracts OCR text & translates optional patient note
-        if analyze_doc_btn:
-            if not uploaded_docs:
-                st.error(f" {T.get('err_no_doc_uploaded', 'Please upload one or more medical report, X-ray/MRI, or prescription documents (PDF or Image) before clicking Analyze.')}")
-            else:
-                per_file_cache = st.session_state.get("p2_per_file_ocr_cache", {})
-                if not isinstance(per_file_cache, dict):
-                    per_file_cache = {}
-                uploaded_files_data = []
-                extracted_segments = []
-                for idx_doc, up_file in enumerate(uploaded_docs, 1):
-                    doc_cache_key = f"{up_file.name}_{up_file.size}"
-                    file_bytes = up_file.getvalue()
-                    cached_item_text = per_file_cache.get(doc_cache_key)
-                    if cached_item_text is None:
-                        with st.spinner(f"Extracting clinical text from {up_file.name} ({idx_doc}/{len(uploaded_docs)})..."):
-                            try:
-                                up_file.seek(0)
-                            except Exception:
-                                pass
-                            cached_item_text = extract_text_from_file(up_file) or ""
-                        per_file_cache[doc_cache_key] = cached_item_text
-                    uploaded_files_data.append({
-                        "name": up_file.name,
-                        "size": up_file.size,
-                        "ext": up_file.name.lower().rsplit(".", 1)[-1] if "." in up_file.name else "",
-                        "bytes": file_bytes,
-                        "text": cached_item_text,
-                        "cache_key": doc_cache_key,
-                    })
-                    if cached_item_text.strip():
-                        extracted_segments.append(f"=== Document {idx_doc}: {up_file.name} ===\n{cached_item_text.strip()}")
-                st.session_state["p2_per_file_ocr_cache"] = per_file_cache
-                st.session_state["p2_uploaded_files_data"] = uploaded_files_data
-                doc_text_stream = "\n\n".join(extracted_segments)
-                st.session_state["p2_cached_doc_text"] = doc_text_stream
+        if back_to_step1_btn:
+            st.session_state["p2_step"] = 1
+            st.rerun()
 
-                raw_note = str(st.session_state.get("p2_user_note_raw", "") or "").strip()
-                translated_note = ""
-                if raw_note:
-                    with st.spinner("Translating patient clinical notes into English..."):
-                        note_res = translate_clinical_note_to_english(raw_note)
-                        translated_note = str(note_res.get("english") or raw_note).strip()
-                st.session_state["p2_user_note_en"] = translated_note
-                st.session_state["p2_ocr_ready"] = True
-                st.rerun()
-
-        # Step 2B: Clicking "Final Result" below OCR text generates the final report & visual scan localization
+        # Step 2B: Clicking "Final Result" below OCR text generates Step 3 final report & visual scan localization
         if final_result_btn:
             uploaded_files_data = st.session_state.get("p2_uploaded_files_data", [])
             doc_text_stream = st.session_state.get("p2_cached_doc_text", "")
