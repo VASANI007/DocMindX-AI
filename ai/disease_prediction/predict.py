@@ -946,13 +946,39 @@ Return only conditions genuinely supported by the reported symptoms.
                     if any(kw in d_full_label for kw in ["prostate", "testicular", "epididym", "prostatitis", "penile", "benign prostatic"]):
                         continue
 
-                # Anatomical consistency check
-                if not _anatomy_compatible(d_name, d_cat, patient_anatomy, patient_domains=patient_domains):
+                # Chief condition matching (supports full name or parenthetical alias)
+                is_chief_match = False
+                if chief_condition:
+                    c_lower = str(chief_condition).lower().strip()
+                    d_base = re.sub(r"\(.*?\)", "", d_name.lower()).strip()
+                    if c_lower and (
+                        c_lower == d_name.lower()
+                        or c_lower == d_base
+                        or f" {c_lower} " in f" {d_name.lower()} "
+                        or f" {d_base} " in f" {c_lower} "
+                    ):
+                        is_chief_match = True
+
+                # Age plausibility exclusions (unless explicitly selected as chief_condition)
+                if not is_chief_match:
+                    age_nums = [int(n) for n in re.findall(r"\d+", str(age_group))]
+                    age_max = max(age_nums) if age_nums else None
+                    age_min = min(age_nums) if age_nums else None
+                    if age_max is not None:
+                        if age_max <= 35 and any(kw in d_full_label for kw in ["prostate cancer", "benign prostatic", "alzheimer", "parkinson"]):
+                            continue
+                        if age_min is not None and age_min >= 18 and any(kw in d_full_label for kw in ["neonatal", "childhood pneumonia", "severe acute malnutrition"]):
+                            continue
+                        if age_max <= 12 and any(kw in d_full_label for kw in ["menopause", "prostate", "erectile"]):
+                            continue
+
+                # Anatomical consistency check (skip when condition is explicitly selected/requested as chief_condition)
+                if not is_chief_match and not _anatomy_compatible(d_name, d_cat, patient_anatomy, patient_domains=patient_domains):
                     _logger.debug("[TriageEngine] Suppressed '%s': anatomical mismatch (%s vs %s)", d_name, d_cat, patient_anatomy)
                     continue
 
                 # Clinical quality gate (cardinal symptoms, exposure compatibility)
-                if not _passes_clinical_quality_gate(d_name, d_cat, input_tokens, positive_norm_ids, has_animal_bite_exposure, denied_tokens):
+                if not is_chief_match and not _passes_clinical_quality_gate(d_name, d_cat, input_tokens, positive_norm_ids, has_animal_bite_exposure, denied_tokens):
                     _logger.debug("[TriageEngine] Suppressed '%s': failed clinical quality gate", d_name)
                     continue
 
@@ -990,13 +1016,6 @@ Return only conditions genuinely supported by the reported symptoms.
                     if bite_symptom_desc not in matched_syms:
                         overlap_count += 1
                         matched_syms.append(bite_symptom_desc)
-
-                # Chief condition matching (treated as hypothesis under evaluation)
-                is_chief_match = False
-                if chief_condition:
-                    c_lower = str(chief_condition).lower().strip()
-                    if c_lower and (c_lower == d_name.lower() or f" {c_lower} " in f" {d_name.lower()} "):
-                        is_chief_match = True
 
                 if not is_chief_match and overlap_count < 1:
                     continue

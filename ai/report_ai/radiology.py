@@ -4,9 +4,12 @@ Analyzes X-Rays, CT Scans, MRI, Ultrasound (USG), and Mammography reports
 using AI vision / clinical LLM with resilient deterministic radiological fallback.
 """
 import re
+import io
+import base64
 import json
 import requests
-from config.settings import GEMINI_API_KEY, GROQ_API_KEY, gemini_pool, GROQ_MODELS
+from PIL import Image, ImageDraw, ImageFont
+from config.settings import GEMINI_API_KEY, GROQ_API_KEY, gemini_pool, GROQ_MODELS, DEFAULT_GEMINI_MODELS
 from ai.report_ai.medical_verifier import verify_medical_document
 
 RADIOLOGY_PATTERNS = [
@@ -323,6 +326,173 @@ Return strictly a valid JSON object matching this schema:
             "overall_severity": highest_severity,
             "findings": findings,
             "summary": f"Identified {len(findings)} radiological findings with overall status '{highest_severity}'."
+        }
+
+    def annotate_radiology_image(
+        self,
+        image_bytes: bytes,
+        report_text: str = "",
+        patient_note_en: str = "",
+        filename: str = "scan.jpg"
+    ) -> dict:
+        """
+        Localizes focal radiological abnormalities (fracture line, lung opacity/consolidation,
+        pleural effusion, lesion, joint narrowing, disc bulge, mass) via Vision AI and draws
+        a crisp RED CIRCLE around each localized problem region on a copy of the image.
+        ANTI-FABRICATION: Never draws fake red circles when normal or when Vision AI is unavailable.
+        """
+        if not image_bytes:
+            return {"has_abnormality": False, "regions": [], "annotated_bytes": None, "filename": filename}
+
+        try:
+            orig_img = Image.open(io.BytesIO(image_bytes))
+            if orig_img.mode != "RGB":
+                orig_img = orig_img.convert("RGB")
+            max_dim = max(orig_img.width, orig_img.height)
+            if max_dim > 1400:
+                scale = 1400.0 / float(max_dim)
+                orig_img = orig_img.resize((int(orig_img.width * scale), int(orig_img.height * scale)), Image.Resampling.LANCZOS)
+        except Exception as exc:
+            return {"has_abnormality": False, "regions": [], "annotated_bytes": None, "filename": filename, "note": str(exc)}
+
+        if not gemini_pool.get_active_keys():
+            return {
+                "has_abnormality": False,
+                "regions": [],
+                "annotated_bytes": None,
+                "filename": filename,
+                "note": "Focal visual red-circle localization requires active Vision AI connection."
+            }
+
+        opt_buf = io.BytesIO()
+        orig_img.save(opt_buf, format="JPEG", quality=88, optimize=True)
+        b64_img = base64.b64encode(opt_buf.getvalue()).decode("utf-8")
+
+        ctx_block = f"\nPATIENT CLINICAL CONTEXT (English): {patient_note_en}" if patient_note_en else ""
+        ocr_block = f"\nRADIOLOGY TEXT / IMPRESSION:\n{report_text[:2500]}" if report_text else ""
+
+        prompt = (
+            "You are a board-certified Diagnostic Radiologist analyzing this medical imaging scan "
+            "(X-Ray, MRI, CT, Ultrasound).\n"
+            f"{ctx_block}{ocr_block}\n\n"
+            "TASK: Identify ONLY genuine visible focal abnormalities or lesions in this scan "
+            "(e.g., bone fracture, lung consolidation/opacity, pleural effusion, pneumothorax, "
+            "disc herniation, joint space narrowing, renal/gallstone calculus, mass).\n"
+            "CRITICAL ANTI-FABRICATION RULES:\n"
+            "1. If this image is NOT a medical imaging scan (e.g. it is a text lab report or prescription) "
+            "OR if the scan appears NORMAL with NO focal abnormality, return has_abnormality=false and regions=[].\n"
+            "2. For each genuine focal abnormality visible, provide normalized bounding coordinates "
+            "[ymin, xmin, ymax, xmax] on a 0 to 1000 scale tightly enclosing ONLY the affected region.\n\n"
+            "Return strictly valid JSON:\n"
+            "{\n"
+            '  "is_imaging_scan": true,\n'
+            '  "has_abnormality": true,\n'
+            '  "regions": [\n'
+            '    {"box_2d": [ymin, xmin, ymax, xmax], "label": "Short finding name", "severity": "High", "confidence": 0.9}\n'
+            "  ]\n"
+            "}"
+        )
+
+        payload = {
+            "contents": [{
+                "parts": [
+                    {"text": prompt},
+                    {"inline_data": {"mime_type": "image/jpeg", "data": b64_img}}
+                ]
+            }],
+            "generationConfig": {"temperature": 0.05, "maxOutputTokens": 1024, "responseMimeType": "application/json"}
+        }
+
+        parsed = None
+        try:
+            res_data, _, _ = gemini_pool.execute_with_failover(
+                payload=payload,
+                models=list(DEFAULT_GEMINI_MODELS),
+                timeout=18
+            )
+            if res_data:
+                cands = res_data.get("candidates", [])
+                if cands:
+                    raw_txt = cands[0].get("content", {}).get("parts", [{}])[0].get("text", "")
+                    m = re.search(r"\{.*\}", raw_txt, re.DOTALL)
+                    if m:
+                        parsed = json.loads(m.group(0))
+        except Exception as exc:
+            print(f"Radiology localization notice: {exc}")
+
+        if not parsed or not parsed.get("is_imaging_scan", True) or not parsed.get("has_abnormality"):
+            return {
+                "has_abnormality": False,
+                "regions": [],
+                "annotated_bytes": None,
+                "filename": filename
+            }
+
+        raw_regions = parsed.get("regions") or []
+        w, h = orig_img.size
+        annotated = orig_img.copy()
+        draw = ImageDraw.Draw(annotated)
+        stroke_w = max(4, int(min(w, h) * 0.009))
+        valid_regions = []
+
+        for idx, reg in enumerate(raw_regions, start=1):
+            box = reg.get("box_2d") or reg.get("bbox")
+            if not isinstance(box, (list, tuple)) or len(box) != 4:
+                continue
+            try:
+                ymin, xmin, ymax, xmax = [float(v) for v in box]
+            except Exception:
+                continue
+            # Support both 0..1000 and 0..1 normalized scales
+            if max(ymin, xmin, ymax, xmax) <= 1.0:
+                ymin, xmin, ymax, xmax = ymin * 1000.0, xmin * 1000.0, ymax * 1000.0, xmax * 1000.0
+
+            x1 = max(0.0, min(w - 1.0, (xmin / 1000.0) * w))
+            y1 = max(0.0, min(h - 1.0, (ymin / 1000.0) * h))
+            x2 = max(0.0, min(w - 1.0, (xmax / 1000.0) * w))
+            y2 = max(0.0, min(h - 1.0, (ymax / 1000.0) * h))
+            if x2 <= x1 or y2 <= y1:
+                continue
+
+            cx = (x1 + x2) / 2.0
+            cy = (y1 + y2) / 2.0
+            radius = max(18.0, (max(x2 - x1, y2 - y1) / 2.0) * 1.15)
+            rx1 = max(stroke_w, cx - radius)
+            ry1 = max(stroke_w, cy - radius)
+            rx2 = min(w - stroke_w, cx + radius)
+            ry2 = min(h - stroke_w, cy + radius)
+
+            # High-contrast crisp red ring with subtle outer dark contrast ring
+            draw.ellipse([rx1 - 2, ry1 - 2, rx2 + 2, ry2 + 2], outline=(127, 29, 29), width=stroke_w + 2)
+            draw.ellipse([rx1, ry1, rx2, ry2], outline=(239, 68, 68), width=stroke_w)
+
+            lbl = str(reg.get("label") or f"Finding {idx}").strip()[:36]
+            badge_txt = f"#{idx}: {lbl}"
+            tx = int(rx1)
+            ty = int(max(4, ry1 - 22))
+            font_obj = ImageFont.load_default()
+            tb = draw.textbbox((tx, ty), badge_txt, font=font_obj)
+            draw.rectangle([tb[0] - 4, tb[1] - 2, tb[2] + 4, tb[3] + 2], fill=(220, 38, 38))
+            draw.text((tx, ty), badge_txt, fill=(255, 255, 255), font=font_obj)
+
+            valid_regions.append({
+                "index": idx,
+                "label": lbl,
+                "severity": reg.get("severity", "Medium"),
+                "confidence": reg.get("confidence", 0.85),
+                "box_2d": [ymin, xmin, ymax, xmax]
+            })
+
+        if not valid_regions:
+            return {"has_abnormality": False, "regions": [], "annotated_bytes": None, "filename": filename}
+
+        out_buf = io.BytesIO()
+        annotated.save(out_buf, format="JPEG", quality=88, optimize=True)
+        return {
+            "has_abnormality": True,
+            "regions": valid_regions,
+            "annotated_bytes": out_buf.getvalue(),
+            "filename": filename
         }
 
 radiology_analyzer = RadiologyReportAnalyzer()

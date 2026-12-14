@@ -276,7 +276,10 @@ def render_diagnostic_evaluation_view(
     kpi_data: dict,
     report_category: str,
     T: dict,
-    lang_code: str = "en"
+    lang_code: str = "en",
+    patient_note_en: str = "",
+    patient_note_raw: str = "",
+    annotated_images: list = None
 ):
     """
     Renders the complete clinical evaluation screen matching the user's reference mockup in Image 3.
@@ -361,7 +364,9 @@ def render_diagnostic_evaluation_view(
         total_eval=total_detected,
         abnormal_count=ab_count,
         overall_status=status_overall,
-        lang_code=lang_code
+        lang_code=lang_code,
+        patient_note_en=patient_note_en,
+        annotated_images=annotated_images
     )
     pdf_filename = f"DocMindX_Diagnostic_Report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf"
     report_date_str = datetime.now().strftime("%d %b %Y")
@@ -584,6 +589,35 @@ def render_diagnostic_evaluation_view(
         </div>
     </div>
     """)
+
+    # Patient Clinical Context Banner (if user provided notes/pain details in any language)
+    if patient_note_en and str(patient_note_en).strip():
+        import html as _html
+        raw_snippet = f"<div style='font-size: 0.74rem; color: {text_secondary}; margin-top: 2px;'>Original Input: <i>\"{_html.escape(str(patient_note_raw))}\"</i></div>" if patient_note_raw and str(patient_note_raw).strip() != str(patient_note_en).strip() else ""
+        render_html(f"""
+        <div style="background: rgba(16, 185, 129, 0.08); border: 1.2px solid rgba(16, 185, 129, 0.35); border-left: 4px solid #10B981; border-radius: 10px; padding: 10px 14px; margin: 0 0 14px 0;">
+            <div style="font-size: 0.74rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.4px; color: {'#34D399' if is_dark else '#047857'};">Patient Clinical Context (Translated to Clinical English for Analysis):</div>
+            <div style="font-size: 0.86rem; font-weight: 600; color: {text_primary}; margin-top: 2px;">"{_html.escape(str(patient_note_en))}"</div>
+            {raw_snippet}
+        </div>
+        """)
+
+    # Red-Circled Radiology / X-Ray / MRI Visual Abnormality Localization Card
+    ann_list = [a for a in (annotated_images or []) if isinstance(a, dict) and a.get("annotated_bytes")]
+    if ann_list:
+        render_html(f"""
+        <div style="background: rgba(239, 68, 68, 0.06); border: 1.5px solid rgba(239, 68, 68, 0.35); border-left: 4px solid #EF4444; border-radius: 12px; padding: 12px 16px; margin: 0 0 14px 0;">
+            <div style="font-size: 0.92rem; font-weight: 800; color: {'#F87171' if is_dark else '#DC2626'};">Radiology Visual Localization — Highlighted Problem Regions (Red Circle)</div>
+            <div style="font-size: 0.78rem; color: {text_secondary}; margin-top: 2px;">Detected focal findings circled in red below and embedded in your downloadable PDF report.</div>
+        </div>
+        """)
+        ann_cols = st.columns(min(len(ann_list), 2), gap="medium")
+        for idx_a, a_item in enumerate(ann_list):
+            with ann_cols[idx_a % 2]:
+                regs = a_item.get("regions") or []
+                cap_parts = [f"#{r.get('index', i+1)}: {r.get('label', 'Finding')}" for i, r in enumerate(regs)]
+                cap_str = f"{a_item.get('filename', 'Imaging Scan')} — " + ("; ".join(cap_parts) if cap_parts else "Highlighted Region")
+                st.image(a_item["annotated_bytes"], caption=cap_str, use_container_width=True)
 
     # =========================================================================
     # 4. PARSE SECTIONS 1 TO 5
@@ -1062,22 +1096,29 @@ def render_diagnostic_evaluation_view(
 <th colspan="2" style="padding: 11px 14px; font-weight: 700; color: {text_secondary}; font-size: 0.72rem; text-transform: uppercase;">Clinical Advice / Recommendation</th>
 </tr>"""
     else:
-        # Standard Clinical Lab Report Table (Matching Image 3)
+        # Standard Clinical Lab / General / Combined Report Table
         for item in findings:
-            name = item.get("test_name", "Parameter")
-            val = str(item.get("value", ""))
+            name = (
+                item.get("test_name")
+                or item.get("parameter")
+                or item.get("finding_name")
+                or item.get("extracted_name")
+                or item.get("english_name")
+                or "Parameter"
+            )
+            val = str(item.get("value") or item.get("observation") or item.get("frequency") or "-")
             unit = item.get("unit", "")
             val_display = f"{val} {unit}".strip()
-            ref = item.get("reference_range", "Standard")
-            status = item.get("status", "Normal")
-            is_normal = status.lower() == "normal"
+            ref = item.get("reference_range") or item.get("modality") or item.get("timing") or item.get("source_doc") or "Standard"
+            status = str(item.get("status") or item.get("severity") or "Normal")
+            is_normal = status.lower() in ["normal", "documented", "verified"]
             val_c = "#34D399" if (is_normal and is_dark) else ("#059669" if is_normal else ("#F87171" if is_dark else "#EF4444"))
             pill_c = val_c
             pill_bg_c = "rgba(16, 185, 129, 0.15)" if is_normal else "rgba(239, 68, 68, 0.15)"
             pill_bd_c = "rgba(16, 185, 129, 0.35)" if is_normal else "rgba(239, 68, 68, 0.35)"
             icon_svg = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"></polyline></svg>' if is_normal else '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>'
-            exp = item.get("explanation", "Within reference range")
-            advice = item.get("action_advice", "Continue routine health monitoring.")
+            exp = item.get("explanation") or item.get("clinical_notes") or item.get("purpose") or "Within reference range"
+            advice = item.get("action_advice") or item.get("recommendation") or "Continue routine health monitoring."
 
             table_rows_html += f"""<tr style="border-bottom: 1px solid {tr_border};">
 <td style="padding: 12px 14px; color: {text_primary};"><strong>{name}</strong></td>

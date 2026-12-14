@@ -225,7 +225,8 @@ def generate_medical_report_comprehensive_breakdown(
     findings: list = None,
     age_group: str = "Adult",
     gender: str = "Male",
-    lang: str = "en"
+    lang: str = "en",
+    patient_note_en: str = ""
 ) -> str:
     """
     Generates an automated, highly detailed, patient-friendly clinical interpretation
@@ -364,18 +365,19 @@ Red Flags (Seek Immediate Medical Attention):
                 findings_lines.append(f"- {name} [{status}]")
 
     findings_summary = "\n".join(findings_lines) if findings_lines else "General findings extracted from report."
+    note_block = f"\nPATIENT CLINICAL CONTEXT / PAIN / DOCTOR NOTES (Translated to English): {patient_note_en}\n" if patient_note_en and patient_note_en.strip() else ""
 
     prompt = f"""You are DocMindX AI — Senior Clinical Pathologist & Patient Health Advisor.
 Analyze this medical document and produce an exhaustive, deep, patient-friendly clinical guide.
 
 REPORT TYPE: {report_type}
 PATIENT DEMOGRAPHICS: Age Group: {age_group}, Biological Gender: {gender}
-
+{note_block}
 EXTRACTED PARAMETERS & FINDINGS:
 {findings_summary}
 
 RAW EXTRACTED TEXT EXCERPT:
-\"\"\"{doc_text[:1400]}\"\"\"
+\"\"\"{doc_text[:6000]}\"\"\"
 
 CRITICAL INSTRUCTIONS:
 1. {lang_instruction}

@@ -16,6 +16,7 @@ import os
 import re
 import json
 import ast
+import difflib
 import uuid
 import requests
 import pandas as pd
@@ -109,8 +110,78 @@ class MultilingualSymptomExtractor:
                         lookup[name_gu] = sid
         return lookup
 
+    def _extract_disease_aliases(self, *names: str) -> List[str]:
+        """
+        Extracts clean multilingual & parenthetical aliases for any disease entry
+        without allowing generic single symptom/modifier tokens to false-trigger.
+        """
+        generic_stop = {
+            "disease", "diseases", "syndrome", "disorder", "disorders", "condition",
+            "conditions", "infection", "infections", "fever", "pain", "cancer",
+            "tumor", "failure", "acute", "chronic", "severe", "mild", "moderate",
+            "primary", "secondary", "major", "minor", "type", "stage", "crisis",
+            "attack", "care", "health", "management", "post", "with", "and",
+            "adult", "child", "children", "neonatal", "early", "late", "high", "low",
+            "blood", "skin", "bone", "liver", "kidney", "heart", "brain", "lung",
+            "stomach", "eye", "oral", "viral", "bacterial", "fungal", "general",
+            "india", "related", "associated", "complications", "symptoms",
+            "रोग", "बीमारी", "बुखार", "दर्द", "कैंसर", "संक्रमण", "લક્ષણો", "રોગ", "તાવ", "દુખાવો", "કેન્સર", "ચેપ"
+        }
+        aliases = set()
+        for raw in names:
+            if not raw or str(raw).lower().strip() in ("", "nan", "none"):
+                continue
+            s = str(raw).strip().lower()
+            if len(s) >= 4 and s not in generic_stop:
+                aliases.add(s)
+            # Base without parentheticals
+            base = re.sub(r"\(.*?\)", "", s).strip()
+            for part in re.split(r"[/,;]+", base):
+                p = part.strip(" -:")
+                if len(p) >= 4 and p not in generic_stop:
+                    aliases.add(p)
+                # Strip trailing/leading generic modifiers & index significant single tokens (e.g. 'dengue fever' -> 'dengue')
+                stripped_p = re.sub(
+                    r"\b(disease|diseases|fever|syndrome|disorder|disorders|infection|infections|mellitus|type\s*\d+|acute|chronic|pulmonary)\b",
+                    " ",
+                    p,
+                )
+                stripped_p = " ".join(stripped_p.split())
+                if len(stripped_p) >= 4 and stripped_p not in generic_stop:
+                    aliases.add(stripped_p)
+                for tok in re.findall(r"[a-z]+", p):
+                    if len(tok) >= 6 and tok not in generic_stop:
+                        aliases.add(tok)
+            # Segments inside parentheses
+            for inner in re.findall(r"\((.*?)\)", s):
+                for part in re.split(r"[/,;]+", inner):
+                    p = part.strip(" -:")
+                    if len(p) >= 3 and p not in generic_stop:
+                        # Short acronyms like TB, UTI, HIV, CAD, IHD, CKD, COPD, PCOS, GERD, IBS
+                        if len(p) >= 4 or p in {"tb", "uti", "hiv", "cad", "ihd", "ckd", "ibs", "sam", "pph", "tbi", "gdm"}:
+                            aliases.add(p)
+        return sorted(aliases, key=len, reverse=True)
+
     def _build_disease_keyword_map(self) -> List[Dict[str, Any]]:
         disease_entries = []
+        seen_names = set()
+
+        # Supplementary common patient aliases (multilingual / clinical shorthand)
+        common_patient_aliases = {
+            "Hypertension (High Blood Pressure)": ["high bp", "bp problem", "high blood pressure", "हाई बीपी", "बीपी", "હાઈ બીપી"],
+            "Type 2 Diabetes Mellitus": ["diabetes", "sugar", "blood sugar", "डायबिटीज", "शुगर", "मधुमेह", "ડાયાબિટીસ", "સુગર", "મધુપ્રમેહ"],
+            "Acute Myocardial Infarction (Heart Attack)": ["heart attack", "हार्ट अटैक", "दिल का दौरा", "હાર્ટ એટેક", "હૃદયરોગનો હુમલો"],
+            "Tuberculosis (Pulmonary TB)": ["tuberculosis", "tb", "टीबी", "तपेदिक", "ટીબી", "ક્ષય"],
+            "Urinary Tract Infection (UTI)": ["uti", "urinary tract infection", "urine infection", "पेशाब का इन्फेक्शन", "પેશાબનો ચેપ"],
+            "Hemorrhoids (Piles)": ["piles", "hemorrhoids", "बवासीर", "હરસ", "મસા"],
+            "Gastroesophageal Reflux Disease (GERD)": ["gerd", "acid reflux", "acidity", "एसिडिटी", "એસિડિટી"],
+            "Polycystic Ovary Syndrome (PCOS)": ["pcos", "pcod", "पीसीओएस", "पीसीओडी"],
+            "Eczema (Atopic Dermatitis)": ["eczema", "एक्जिमा", "ખરજવું"],
+            "Seasonal Influenza": ["flu", "influenza", "viral flu", "फ्लू"],
+            "Chickenpox": ["chickenpox", "chicken pox", "चेचक", "અછબડા"],
+            "Fungal Skin Infection (Ringworm)": ["ringworm", "दाद", "દાદર"],
+        }
+
         if not self.major_diseases_df.empty:
             for _, row in self.major_diseases_df.iterrows():
                 d_id = str(row.get("disease_id", ""))
@@ -122,7 +193,6 @@ class MultilingualSymptomExtractor:
                 spec = str(row.get("specialist", "General Physician"))
                 icd = str(row.get("icd_code", "N/A"))
 
-                # Parse symptoms list
                 raw_syms = row.get("symptoms", [])
                 if isinstance(raw_syms, str):
                     try:
@@ -132,14 +202,11 @@ class MultilingualSymptomExtractor:
                 else:
                     syms = list(raw_syms) if isinstance(raw_syms, (list, tuple)) else []
 
-                keywords = set()
-                keywords.add(d_name.lower())
-                if d_name_hi and str(d_name_hi).lower() != "nan":
-                    keywords.add(d_name_hi.lower())
-                if d_name_gu and str(d_name_gu).lower() != "nan":
-                    keywords.add(d_name_gu.lower())
-                # Note: Substring/token extraction removed to prevent false-positive symptom fabrication from disease names
-
+                aliases = self._extract_disease_aliases(
+                    d_name, d_name_hi, d_name_gu,
+                    *common_patient_aliases.get(d_name, [])
+                )
+                seen_names.add(d_name.lower().strip())
                 disease_entries.append({
                     "disease_id": d_id,
                     "disease_name": d_name,
@@ -151,11 +218,61 @@ class MultilingualSymptomExtractor:
                     "specialist": spec,
                     "urgency": urgency,
                     "priority": str(row.get("priority", "High")),
-                    "symptoms": syms,  # disease's known symptoms (for reference only)
+                    "symptoms": syms,
                     "diet": str(row.get("diet", "")),
                     "tests": row.get("tests", []),
-                    "keywords": list(keywords)
+                    "keywords": aliases,
+                    "aliases": aliases
                 })
+
+        # Also index disease_master.csv + disease_symptom_mapping.csv so ALL ~200+ conditions are searchable
+        dm_path = os.path.join(DATASETS_DIR, "disease", "disease_master.csv")
+        dsm_path = os.path.join(DATASETS_DIR, "disease", "disease_symptom_mapping.csv")
+        if os.path.exists(dm_path):
+            try:
+                dm_df = pd.read_csv(dm_path, encoding="utf-8")
+                d_sym_lookup = {}
+                if os.path.exists(dsm_path) and not self.symptoms_df.empty:
+                    dsm_df = pd.read_csv(dsm_path, encoding="utf-8")
+                    sid_to_name = dict(zip(self.symptoms_df["symptom_id"].astype(str), self.symptoms_df["symptom_name"].astype(str)))
+                    for _, mrow in dsm_df.iterrows():
+                        did = str(mrow.get("disease_id", "")).strip()
+                        sname = sid_to_name.get(str(mrow.get("symptom_id", "")).strip())
+                        if did and sname:
+                            d_sym_lookup.setdefault(did, []).append(sname)
+
+                for _, row in dm_df.iterrows():
+                    d_id = str(row.get("disease_id", ""))
+                    d_name = str(row.get("disease_name", ""))
+                    if not d_name or d_name.lower().strip() in seen_names:
+                        continue
+                    d_name_hi = str(row.get("disease_name_hi", ""))
+                    d_name_gu = str(row.get("disease_name_gu", ""))
+                    aliases = self._extract_disease_aliases(
+                        d_name, d_name_hi, d_name_gu,
+                        *common_patient_aliases.get(d_name, [])
+                    )
+                    seen_names.add(d_name.lower().strip())
+                    disease_entries.append({
+                        "disease_id": d_id,
+                        "disease_name": d_name,
+                        "disease_name_hi": d_name_hi,
+                        "disease_name_gu": d_name_gu,
+                        "category": str(row.get("category", "General Medicine")),
+                        "category_icon": "",
+                        "icd_code": str(row.get("icd_code", "N/A")),
+                        "specialist": "Specialist Physician",
+                        "urgency": "Moderate Attention (Consult Physician)",
+                        "priority": "Medium",
+                        "symptoms": d_sym_lookup.get(d_id, []),
+                        "diet": "",
+                        "tests": [],
+                        "keywords": aliases,
+                        "aliases": aliases
+                    })
+            except Exception as exc:
+                _logger.warning("[SymptomExtractor] Optional disease_master indexing note: %s", exc)
+
         return disease_entries
 
     def _find_matching_symptom_id(self, concept_name: str, fallback_id: str = ""):
@@ -180,24 +297,81 @@ class MultilingualSymptomExtractor:
 
     def _detect_disease_from_text(self, text: str) -> Optional[dict]:
         """
-        Detects if the patient explicitly mentioned a known disease in their input.
-        Does NOT invent or diagnose a disease if not explicitly stated.
+        Detects if the patient explicitly mentioned (or slightly misspelled) a known disease
+        in an affirmative clause. Uses boundary-safe multilingual alias matching first,
+        then generalized phonetic/typo fuzzy matching across ALL dataset diseases.
+        Does NOT invent diseases from symptoms or negated mentions.
         """
         if not text or not isinstance(text, str):
             return None
-        text_lower = text.lower()
+
+        clean = canonical_normalizer._clean_text(text)
+        aff_text, _ = canonical_normalizer._detect_negation_scope(clean)
+        target_text = aff_text.strip()
+        if not target_text:
+            return None
+
+        def _pack(d: dict) -> dict:
+            return {
+                "disease_id": d.get("disease_id"),
+                "name": d.get("disease_name"),
+                "disease_name": d.get("disease_name"),
+                "name_hi": d.get("disease_name_hi"),
+                "name_gu": d.get("disease_name_gu"),
+                "category": d.get("category"),
+                "icd_code": d.get("icd_code"),
+                "specialist": d.get("specialist"),
+                "urgency": d.get("urgency"),
+                "symptoms": list(d.get("symptoms") or []),
+            }
+
+        # 1. Exact boundary-aware match across all aliases (prefer longest / most specific match)
+        best_exact = None
+        best_len = 0
         for d in self.disease_keyword_map:
-            for kw in d.get("keywords", []):
-                if kw and len(kw) >= 4 and re.search(r"\b" + re.escape(kw) + r"\b", text_lower, re.IGNORECASE):
-                    return {
-                        "name": d.get("disease_name"),
-                        "name_hi": d.get("disease_name_hi"),
-                        "name_gu": d.get("disease_name_gu"),
-                        "category": d.get("category"),
-                        "icd_code": d.get("icd_code"),
-                        "specialist": d.get("specialist"),
-                        "urgency": d.get("urgency")
-                    }
+            for kw in d.get("aliases", d.get("keywords", [])):
+                if not kw or len(kw) < 2:
+                    continue
+                if re.search(r"(?:^|(?<!\w))" + re.escape(kw) + r"(?:$|(?=\W))", target_text, re.IGNORECASE):
+                    if len(kw) > best_len:
+                        best_len = len(kw)
+                        best_exact = d
+        if best_exact is not None:
+            return _pack(best_exact)
+
+        # 2. Generalized typo / phonetic fuzzy match over 1..3-word n-grams
+        words = re.findall(r"[a-z0-9]+", target_text)
+        if not words:
+            return None
+        ngrams = []
+        for n in (3, 2, 1):
+            for i in range(len(words) - n + 1):
+                ng = " ".join(words[i:i + n])
+                if len(ng) >= 6:
+                    ngrams.append(ng)
+
+        best_fuzzy = None
+        best_ratio = 0.0
+        for ng in ngrams:
+            ng_words = ng.split()
+            for d in self.disease_keyword_map:
+                for kw in d.get("aliases", []):
+                    if not kw or len(kw) < 6 or not kw.isascii():
+                        continue
+                    kw_words = kw.split()
+                    if abs(len(ng_words) - len(kw_words)) > 1:
+                        continue
+                    # Require same leading char for single-word fuzzy match to avoid noisy hits
+                    if len(ng_words) == 1 and len(kw_words) == 1 and ng[0] != kw[0]:
+                        continue
+                    ratio = difflib.SequenceMatcher(None, ng, kw).ratio()
+                    threshold = 0.84 if len(kw_words) >= 2 else 0.80
+                    if ratio >= threshold and ratio > best_ratio:
+                        best_ratio = ratio
+                        best_fuzzy = d
+        if best_fuzzy is not None:
+            return _pack(best_fuzzy)
+
         return None
 
     def _extract_via_llm(self, user_text: str, user_lang: str = "en") -> Optional[dict]:
@@ -322,6 +496,7 @@ Translate display names to {lang_label}. Extract ONLY from the user's actual wor
 
         return {
             "detected_disease": detected_disease,
+            "detected_chief_condition": detected_disease,
             "detected_symptoms": detected_items,
             "symptom_ids": matched_symptom_ids,
             "symptom_labels": matched_symptom_labels,
@@ -427,8 +602,30 @@ Translate display names to {lang_label}. Extract ONLY from the user's actual wor
         # 1. Canonical Semantic Normalization (Language-Independent)
         canonical_res = canonical_normalizer.normalize(user_text, user_context={"lang": user_lang})
 
-        # Check if clinical normalization completely failed
-        if canonical_res.normalization_status == "failed" and not canonical_res.canonical_concepts and not canonical_res.exposure_ids and not norm_symptoms:
+        # Explicitly check disease mentions on raw text, normalized English translation, and candidate labels
+        detected_disease = self._detect_disease_from_text(user_text)
+        if not detected_disease and norm_symptoms:
+            for ns in norm_symptoms:
+                for cand_str in (
+                    ns.get("narrative_english"),
+                    ns.get("normalized_english"),
+                    ns.get("canonical_name"),
+                ):
+                    if cand_str:
+                        detected_disease = self._detect_disease_from_text(str(cand_str))
+                        if detected_disease:
+                            break
+                if detected_disease:
+                    break
+
+        # Check if clinical normalization completely failed (and no known disease was mentioned)
+        if (
+            canonical_res.normalization_status == "failed"
+            and not canonical_res.canonical_concepts
+            and not canonical_res.exposure_ids
+            and not norm_symptoms
+            and not detected_disease
+        ):
             return {
                 "clinical_status": "insufficient_information",
                 "detected_disease": None,
@@ -447,9 +644,6 @@ Translate display names to {lang_label}. Extract ONLY from the user's actual wor
                 "canonical_representation": canonical_res.to_dict(),
                 "negative_findings": canonical_res.negative_findings
             }
-
-        # Explicitly detected disease from patient text (no hallucination)
-        detected_disease = self._detect_disease_from_text(user_text)
 
         # Build detected items strictly from validated norm_symptoms and canonical concepts
         detected_items = []
@@ -530,14 +724,66 @@ Translate display names to {lang_label}. Extract ONLY from the user's actual wor
         is_emergency = bool(
             canonical_res.clinical_attributes.get("has_emergency_red_flags")
             or canonical_res.clinical_attributes.get("bite_exposure")
-            or (detected_disease and "urgent" in str(detected_disease.get("urgency", "")).lower())
+            or (
+                detected_disease
+                and any(k in str(detected_disease.get("urgency", "")).lower() for k in ("critical", "emergency", "immediate"))
+            )
         )
+
+        # If a known disease/condition was explicitly identified, upgrade any matching unresolved condition phrase
+        if detected_disease:
+            d_official = detected_disease.get("name") or detected_disease.get("disease_name")
+            d_cat_label = detected_disease.get("category") or "Major Condition"
+            upgraded_norm = []
+            added_cond_card = False
+            for ns in norm_symptoms:
+                if not ns.get("dataset_match") and not ns.get("symptom_id"):
+                    phr_chk = str(ns.get("user_phrase") or ns.get("normalized_english") or "").strip()
+                    if phr_chk and (self._detect_disease_from_text(phr_chk) or self._detect_disease_from_text(user_text)):
+                        if not added_cond_card:
+                            ns_copy = dict(ns)
+                            ns_copy["normalized_english"] = d_official
+                            ns_copy["canonical_name"] = d_official
+                            ns_copy["medical_term"] = d_cat_label
+                            ns_copy["dataset_match"] = True
+                            ns_copy["dataset_name"] = d_official
+                            ns_copy["match_type"] = "MAJOR_CONDITION_MATCH"
+                            ns_copy["match_status"] = "Matched"
+                            ns_copy["provenance"] = "DISEASE_KNOWLEDGE_BASE"
+                            ns_copy["confidence"] = 0.95
+                            ns_copy["validation_status"] = "Condition Matched"
+                            upgraded_norm.append(ns_copy)
+                            added_cond_card = True
+                        continue
+                upgraded_norm.append(ns)
+            if not added_cond_card:
+                upgraded_norm.insert(0, {
+                    "user_phrase": user_text,
+                    "normalized_english": d_official,
+                    "canonical_name": d_official,
+                    "medical_term": d_cat_label,
+                    "dataset_match": True,
+                    "dataset_name": d_official,
+                    "match_type": "MAJOR_CONDITION_MATCH",
+                    "match_status": "Matched",
+                    "symptom_id": None,
+                    "provenance": "DISEASE_KNOWLEDGE_BASE",
+                    "detected_language": detect_input_language(user_text, default=user_lang),
+                    "detected_script": detect_input_script(user_text),
+                    "body_region": "general",
+                    "source": "PATIENT_INPUT",
+                    "confidence": 0.95,
+                    "validation_status": "Condition Matched"
+                })
+            norm_symptoms = upgraded_norm
 
         summary_parts = []
         if canonical_res.clinical_attributes.get("exposure_type") == "animal_bite":
             animal = canonical_res.clinical_attributes.get("animal_type", "animal").capitalize()
             region = canonical_res.clinical_attributes.get("anatomical_region", "limb").replace("_", " ")
             summary_parts.append(f"Reported {animal} bite on {region}.")
+        elif detected_disease and not matched_symptom_labels:
+            summary_parts.append(f"Identified queried condition: {detected_disease.get('name')}.")
         elif matched_symptom_labels:
             summary_parts.append(f"Identified clinical presentation: {', '.join(matched_symptom_labels)}.")
 
@@ -600,6 +846,7 @@ Translate display names to {lang_label}. Extract ONLY from the user's actual wor
 
         return {
             "detected_disease": detected_disease,
+            "detected_chief_condition": detected_disease,
             "detected_symptoms": detected_items,
             "symptom_ids": matched_symptom_ids,
             "matched_symptom_ids": matched_symptom_ids,
@@ -675,13 +922,13 @@ def detect_input_language(text: str, default: str = "en") -> str:
     if re.search(r"[\u0600-\u06FF]", text):
         return "ur"
 
-    # 2. Romanized markers
+    # 2. Romanized markers (word-boundary safe so English words like 'chest' don't match 'che')
     lower = text.lower()
     gu_markers = ["chhe", "che", "ma dukhe", "ma dukhavo", "nathi", "vaho", "pag", "gothan", "mathu", "aankh", "dant", "pet", "thak", "tav", "lohi", "khaj", "dhincham", "sandha"]
     hi_markers = ["hai", "ho raha", "dard", "mein", "nahin", "nahi", "bukhar", "sir dard", "pet dard", "chhati", "khansi", "khoon", "kamzor"]
-    
-    gu_hits = sum(1 for m in gu_markers if m in lower)
-    hi_hits = sum(1 for m in hi_markers if m in lower)
+
+    gu_hits = sum(1 for m in gu_markers if re.search(r"(?:^|(?<!\w))" + re.escape(m) + r"(?:$|(?=\W))", lower))
+    hi_hits = sum(1 for m in hi_markers if re.search(r"(?:^|(?<!\w))" + re.escape(m) + r"(?:$|(?=\W))", lower))
     if gu_hits > hi_hits and gu_hits > 0:
         return "gu"
     if hi_hits > gu_hits and hi_hits > 0:
@@ -725,6 +972,103 @@ _symptom_norm_cache: Dict[str, List[Dict[str, Any]]] = {}
 def clear_symptom_norm_cache():
     """Invalidates the runtime symptom normalization cache."""
     _symptom_norm_cache.clear()
+
+
+def translate_clinical_note_to_english(note_text: str, offline: bool = False) -> Dict[str, Any]:
+    """
+    Translates any patient clinical note (pain site, symptom description, doctor remarks)
+    written in any language or Romanized script into faithful clinical English BEFORE sending
+    downstream to diagnostic analyzers. Preserves original text and prevents hallucination.
+    """
+    raw = str(note_text or "").strip()
+    if not raw:
+        return {"original": "", "english": "", "translated": False, "detected_language": "en"}
+
+    det_lang = detect_input_language(raw, default="en")
+    has_non_ascii = any(ord(ch) >= 128 for ch in raw)
+    romanized_markers = {
+        "hai", "ho", "raha", "rahi", "dard", "dukh", "dukhavo", "dukhe", "chhe", "che",
+        "nathi", "nahi", "nahin", "pet", "chhati", "mathu", "gothan", "kamar", "peshab",
+        "docter", "dawai", "goli", "aave", "thay", "lag", "rakha", "bola", "kaha", "bataya"
+    }
+    tokens = set(re.findall(r"\b\w+\b", raw.lower()))
+    looks_english = (det_lang == "en") and (not has_non_ascii) and not bool(tokens & romanized_markers)
+
+    if looks_english:
+        return {"original": raw, "english": raw, "translated": False, "detected_language": "en"}
+
+    # 1. Online clinical translation via Gemini / Groq
+    if not offline and gemini_pool.get_active_keys():
+        prompt = (
+            "You are a clinical medical translator. Translate this patient's note into clear, faithful "
+            "medical English. Preserve exact body location, laterality (left/right), severity, duration, "
+            "and any doctor remarks without inventing or removing anything.\n\n"
+            f'Patient Note: "{raw}"\n\n'
+            'Respond strictly in JSON: {"english_translation": "..."}'
+        )
+        try:
+            payload = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"temperature": 0.05, "responseMimeType": "application/json"}
+            }
+            res_data, _, _ = gemini_pool.execute_with_failover(
+                payload=payload,
+                models=_GEMINI_MODELS,
+                timeout=8
+            )
+            if res_data:
+                cands = res_data.get("candidates", [])
+                if cands:
+                    txt = cands[0].get("content", {}).get("parts", [{}])[0].get("text", "")
+                    parsed = _safe_parse_json(txt)
+                    eng = str((parsed or {}).get("english_translation") or "").strip()
+                    if eng:
+                        return {"original": raw, "english": eng, "translated": True, "detected_language": det_lang}
+        except Exception as exc:
+            _logger.warning("[ClinicalNoteTranslator] Gemini translation notice: %s", exc)
+
+    if not offline and GROQ_API_KEY:
+        headers = {"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}
+        for m in _GROQ_MODELS:
+            try:
+                body = {
+                    "model": m,
+                    "messages": [
+                        {"role": "system", "content": "Translate patient notes into clear medical English. Return JSON only: {\"english_translation\": \"...\"}."},
+                        {"role": "user", "content": raw}
+                    ],
+                    "temperature": 0.05,
+                    "max_tokens": 300
+                }
+                res = requests.post("https://api.groq.com/openai/v1/chat/completions", headers=headers, json=body, timeout=6)
+                if res.status_code == 200:
+                    txt = res.json()["choices"][0]["message"]["content"]
+                    parsed = _safe_parse_json(txt)
+                    eng = str((parsed or {}).get("english_translation") or "").strip()
+                    if eng:
+                        return {"original": raw, "english": eng, "translated": True, "detected_language": det_lang}
+            except Exception:
+                continue
+
+    # 2. Deterministic offline clinical gloss fallback (zero network, no fabrication)
+    rep = canonical_normalizer.normalize(raw, user_context={"lang": det_lang})
+    parts = []
+    if rep.canonical_concepts:
+        parts.append("Reported symptoms: " + ", ".join(c.replace("_", " ").title() for c in rep.canonical_concepts))
+    if rep.body_locations:
+        lat = " ".join(rep.laterality) + " " if rep.laterality else ""
+        parts.append("Location: " + lat + ", ".join(l.replace("_", " ") for l in rep.body_locations))
+    elif rep.anatomical_regions:
+        parts.append("Region: " + ", ".join(r.replace("_", " ") for r in rep.anatomical_regions))
+    if rep.negative_findings:
+        parts.append("Absent/Denied: " + ", ".join(n.replace("_", " ").title() for n in rep.negative_findings))
+    if rep.severity and rep.severity != "moderate":
+        parts.append(f"Severity: {rep.severity}")
+    if parts:
+        eng_fallback = "; ".join(parts) + f" (Original note: {raw})"
+    else:
+        eng_fallback = raw
+    return {"original": raw, "english": eng_fallback, "translated": bool(parts), "detected_language": det_lang}
 
 
 def verify_with_groq_consensus(

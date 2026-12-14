@@ -59,72 +59,58 @@ def _init_unicode_pdf_fonts():
         except Exception as e:
             print("Notice registering NotoGujarati:", e)
 
-    # 3. Register Universal Unicode Font (Nirmala / Noto / DejaVu)
-    font_candidates = [
-        ("C:/Windows/Fonts/Nirmala.ttc", 0, 1),
-        (os.path.join(os.environ.get("WINDIR", "C:\\Windows"), "Fonts", "Nirmala.ttc"), 0, 1),
-        (os.path.join(FONTS_DIR, "NotoSansDevanagari-Regular.ttf"), None, None),
-        ("/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf", None, None),
-        ("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", None, None),
-        ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", None, None),
-        ("/usr/share/fonts/truetype/freefont/FreeSans.ttf", None, None),
-    ]
-    for cand, reg_sub, bld_sub in font_candidates:
-        if os.path.exists(cand):
-            try:
-                if reg_sub is not None:
-                    pdfmetrics.registerFont(TTFont("DocMindUnicode", cand, subfontIndex=reg_sub))
-                    pdfmetrics.registerFont(TTFont("DocMindUnicode-Bold", cand, subfontIndex=bld_sub))
-                else:
-                    pdfmetrics.registerFont(TTFont("DocMindUnicode", cand))
-                    pdfmetrics.registerFont(TTFont("DocMindUnicode-Bold", cand))
-                registerFontFamily(
-                    "DocMindUnicode",
-                    normal="DocMindUnicode",
-                    bold="DocMindUnicode-Bold",
-                    italic="DocMindUnicode",
-                    boldItalic="DocMindUnicode-Bold"
-                )
-                PDF_FONT = "DocMindUnicode"
-                PDF_FONT_BOLD = "DocMindUnicode-Bold"
-                PDF_FONT_OBLIQUE = "DocMindUnicode"
-                break
-            except Exception:
-                pass
+    # 3. Register Universal Latin Base Font
+    # IMPORTANT: Never bind an Indic-only font (like NotoSansDevanagari/NotoSansGujarati) as
+    # the universal base font, because Indic-only fonts lack Latin A-Z/a-z glyphs and cause
+    # all English characters in PDFs to render blank! Keep built-in Helvetica (universal WinAnsi
+    # Type1) as the rock-solid Latin base and wrap Devanagari/Gujarati runs inline via <font>.
+    PDF_FONT = "Helvetica"
+    PDF_FONT_BOLD = "Helvetica-Bold"
+    PDF_FONT_OBLIQUE = "Helvetica-Oblique"
 
 _init_unicode_pdf_fonts()
 
 
+def _apply_script_fonts(text: str, bold: bool = False) -> str:
+    """
+    Wraps Devanagari and Gujarati Unicode runs in inline ReportLab <font> tags using
+    NotoDevanagari / NotoGujarati while keeping ASCII/Latin/digits in Helvetica.
+    Guarantees zero missing glyphs (no blank letters or tofu boxes) across Windows,
+    Linux, Streamlit Cloud, and mobile PDF viewers for en/hi/gu/mixed texts.
+    """
+    if not text:
+        return ""
+    reg_names = pdfmetrics.getRegisteredFontNames()
+    dev_font = "NotoDevanagari-Bold" if (bold and "NotoDevanagari-Bold" in reg_names) else ("NotoDevanagari" if "NotoDevanagari" in reg_names else None)
+    guj_font = "NotoGujarati-Bold" if (bold and "NotoGujarati-Bold" in reg_names) else ("NotoGujarati" if "NotoGujarati" in reg_names else None)
+
+    if dev_font:
+        text = re.sub(
+            r"([\u0900-\u097F\u200c\u200d]+(?:\s+[\u0900-\u097F\u200c\u200d]+)*)",
+            rf'<font name="{dev_font}">\1</font>',
+            text,
+        )
+    if guj_font:
+        text = re.sub(
+            r"([\u0A80-\u0AFF\u200c\u200d]+(?:\s+[\u0A80-\u0AFF\u200c\u200d]+)*)",
+            rf'<font name="{guj_font}">\1</font>',
+            text,
+        )
+    return text
+
+
 def get_pdf_fonts_for_language(lang_code: str = "en") -> tuple:
     """
-    Returns (regular_font, bold_font) matching the target language script.
-    Guarantees that Hindi uses Devanagari font and Gujarati uses Gujarati font,
-    completely preventing missing glyphs (black boxes / tofu).
+    Returns (regular_font, bold_font) with full Latin A-Z/a-z + digit coverage.
+    Indic scripts are rendered inline per-run via _apply_script_fonts().
     """
-    clean = str(lang_code or "en").strip().lower()
-    reg_names = pdfmetrics.getRegisteredFontNames()
-
-    if clean in ("hi", "hindi"):
-        if "NotoDevanagari" in reg_names:
-            return ("NotoDevanagari", "NotoDevanagari-Bold")
-        if "DocMindUnicode" in reg_names:
-            return ("DocMindUnicode", "DocMindUnicode-Bold")
-    elif clean in ("gu", "gujarati"):
-        if "NotoGujarati" in reg_names:
-            return ("NotoGujarati", "NotoGujarati-Bold")
-        if "DocMindUnicode" in reg_names:
-            return ("DocMindUnicode", "DocMindUnicode-Bold")
-
-    if "DocMindUnicode" in reg_names:
-        return ("DocMindUnicode", "DocMindUnicode-Bold")
     return (PDF_FONT, PDF_FONT_BOLD)
 
 
-def _clean_pdf_text(text) -> str:
+def _clean_pdf_text(text, bold: bool = False) -> str:
     """
-    Sanitizes text for ReportLab PDF rendering.
-    Replaces Unicode hyphens, dashes, curly quotes, non-breaking spaces,
-    and removes unsupported emojis/symbols that cause square boxes (tofu) in standard fonts.
+    Sanitizes text for ReportLab PDF rendering and applies per-script font tagging
+    so English, Hindi, and Gujarati all render cleanly in the same document.
     """
     if text is None:
         return ""
@@ -139,6 +125,7 @@ def _clean_pdf_text(text) -> str:
     text = text.replace('\u2014', ' - ')
     text = text.replace('\u2015', ' - ')
     text = text.replace('\u2212', '-')
+    text = text.replace('\u20b9', 'Rs. ')
     text = text.replace('■', '')
     text = text.replace('□', '')
     text = text.replace('\ufffd', '')
@@ -151,19 +138,20 @@ def _clean_pdf_text(text) -> str:
     text = text.replace('\u201c', '"').replace('\u201d', '"')
     text = text.replace('\u2026', '...')
     
-    # Remove emojis and high unicode symbols that Helvetica cannot render
+    # Remove emojis and high unicode symbols that standard fonts cannot render
     text = re.sub(r'[\U00010000-\U0010ffff]', '', text)
     text = re.sub(r'[\u2600-\u27ff]', '', text)
     text = re.sub(r'[\ufe00-\ufe0f]', '', text)
     
     # Clean HTML angle brackets in free-form text
     text = text.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
-    return text.strip()
+    return _apply_script_fonts(text.strip(), bold=bold)
 
 
-def _clean_rich_text(text) -> str:
+def _clean_rich_text(text, bold: bool = False) -> str:
     """
-    Sanitizes text but permits standard ReportLab tags: <b>, </b>, <i>, </i>, <font>, </font>, <br/>.
+    Sanitizes text while preserving standard ReportLab tags: <b>, </b>, <i>, </i>, <font>, </font>, <br/>,
+    and wrapping Indic runs outside existing tags in the matching Noto Indic font.
     """
     if text is None:
         return ""
@@ -172,11 +160,27 @@ def _clean_rich_text(text) -> str:
         
     text = text.replace('\u2011', '-').replace('\u2010', '-').replace('\u2013', ' - ').replace('\u2014', ' - ')
     text = text.replace('\u2018', "'").replace('\u2019', "'").replace('\u201c', '"').replace('\u201d', '"')
-    text = text.replace('\u202f', ' ').replace('\u00a0', ' ')
+    text = text.replace('\u202f', ' ').replace('\u00a0', ' ').replace('\u20b9', 'Rs. ')
     text = re.sub(r'[\U00010000-\U0010ffff]', '', text)
     text = re.sub(r'[\u2600-\u27ff]', '', text)
     text = re.sub(r'[\ufe00-\ufe0f]', '', text)
-    return text.strip()
+
+    parts = re.split(r"(<[^>]+>)", text.strip())
+    out = []
+    in_bold = bold
+    for part in parts:
+        if not part:
+            continue
+        if part.startswith("<") and part.endswith(">"):
+            low = part.lower()
+            if low == "<b>":
+                in_bold = True
+            elif low == "</b>":
+                in_bold = bold
+            out.append(part)
+        else:
+            out.append(_apply_script_fonts(part, bold=in_bold))
+    return "".join(out)
 
 
 def _convert_to_rl_image(img_source, width=48, height=44):
@@ -288,7 +292,7 @@ class NumberedCanvas(canvas.Canvas):
             self.drawString(53, 764, "DocMindX AI")
             self.setFont(PDF_FONT, 8.5)
             self.setFillColor(colors.HexColor("#0F172A"))
-            self.drawString(110, 764, "—   Clinical Health Summary & Triage Report")
+            self.drawString(110, 764, "-   Clinical Health Summary & Triage Report")
 
             self.setFont(PDF_FONT, 8)
             self.setFillColor(colors.HexColor("#64748B"))
@@ -330,7 +334,7 @@ def _make_section_banner(icon_filename: str, title_text: str, bg_color="#EFF6FF"
     else:
         cells.append("")
 
-    title_p = Paragraph(f"<b>{title_text}</b>", ParagraphStyle(
+    title_p = Paragraph(f"<b>{_clean_rich_text(title_text, bold=True)}</b>", ParagraphStyle(
         f'Banner_{icon_filename}',
         fontName=PDF_FONT_BOLD,
         fontSize=9.5,
@@ -439,7 +443,14 @@ def generate_pdf_report(user_context: dict, triage_result: dict, care_recommenda
     logo_img = None
     if os.path.exists(LOGO_PATH):
         try:
-            logo_img = RLImage(LOGO_PATH, width=38, height=38)
+            pil_logo = PILImage.open(LOGO_PATH)
+            if pil_logo.mode not in ("RGB", "RGBA"):
+                pil_logo = pil_logo.convert("RGBA")
+            pil_logo.thumbnail((160, 160), PILImage.Resampling.LANCZOS)
+            logo_buf = io.BytesIO()
+            pil_logo.save(logo_buf, format="PNG", optimize=True)
+            logo_buf.seek(0)
+            logo_img = RLImage(logo_buf, width=38, height=38)
         except Exception:
             logo_img = None
 
@@ -951,7 +962,9 @@ def generate_diagnostic_evaluation_pdf(
     total_eval: int = 0,
     abnormal_count: int = 0,
     overall_status: str = "All Normal",
-    lang_code: str = "en"
+    lang_code: str = "en",
+    patient_note_en: str = "",
+    annotated_images: list = None
 ) -> io.BytesIO:
     """
     Builds a beautifully formatted PDF clinical evaluation report for Medical Reports,
@@ -1079,35 +1092,36 @@ def generate_diagnostic_evaluation_pdf(
     story = []
     doc_id_str = f"DOCMINDX-DIAG-{datetime.now().strftime('%Y%m%d%H%M%S')}"
 
-    # Header Title
-    story.append(Paragraph(f"<b>{L['title']}</b>", title_style))
+    # Header Title (apply script tagging on all localized labels)
+    story.append(Paragraph(f"<b>{_clean_pdf_text(L['title'], bold=True)}</b>", title_style))
     story.append(Spacer(1, 4))
-    story.append(Paragraph(f"<font color='#64748B'>{L['report_id']}: {doc_id_str} | {L['generated']}: {datetime.now().strftime('%d %B %Y, %I:%M %p')}</font>", body_style))
+    hdr_meta = f"{_clean_pdf_text(L['report_id'])}: {doc_id_str} | {_clean_pdf_text(L['generated'])}: {datetime.now().strftime('%d %B %Y, %I:%M %p')}"
+    story.append(Paragraph(f"<font color='#64748B'>{hdr_meta}</font>", body_style))
     story.append(Spacer(1, 10))
 
     # Localized status string
     if "Normal" in str(overall_status) and abnormal_count == 0:
-        loc_overall_status = L["all_normal"]
+        loc_overall_status = _clean_pdf_text(L["all_normal"], bold=True)
     else:
-        loc_overall_status = L["attention"] if abnormal_count > 0 else _clean_pdf_text(overall_status)
+        loc_overall_status = _clean_pdf_text(L["attention"], bold=True) if abnormal_count > 0 else _clean_pdf_text(overall_status, bold=True)
 
     # Patient & Document Profile Table
     profile_data = [
         [
-            Paragraph(f"<b>{L['document']}:</b> {_clean_pdf_text(doc_name)}", body_style),
-            Paragraph(f"<b>{L['report_type']}:</b> {_clean_pdf_text(doc_type)}", body_style)
+            Paragraph(f"<b>{_clean_pdf_text(L['document'], bold=True)}:</b> {_clean_pdf_text(doc_name)}", body_style),
+            Paragraph(f"<b>{_clean_pdf_text(L['report_type'], bold=True)}:</b> {_clean_pdf_text(doc_type)}", body_style)
         ],
         [
-            Paragraph(f"<b>{L['age_group']}:</b> {_clean_pdf_text(age_group)}", body_style),
-            Paragraph(f"<b>{L['gender']}:</b> {_clean_pdf_text(gender)}", body_style)
+            Paragraph(f"<b>{_clean_pdf_text(L['age_group'], bold=True)}:</b> {_clean_pdf_text(age_group)}", body_style),
+            Paragraph(f"<b>{_clean_pdf_text(L['gender'], bold=True)}:</b> {_clean_pdf_text(gender)}", body_style)
         ],
         [
-            Paragraph(f"<b>{L['evaluated']}:</b> {total_eval}", body_style),
-            Paragraph(f"<b>{L['abnormal']}:</b> {abnormal_count}", body_style)
+            Paragraph(f"<b>{_clean_pdf_text(L['evaluated'], bold=True)}:</b> {total_eval}", body_style),
+            Paragraph(f"<b>{_clean_pdf_text(L['abnormal'], bold=True)}:</b> {abnormal_count}", body_style)
         ],
         [
-            Paragraph(f"<b>{L['status']}:</b> <b>{loc_overall_status}</b>", body_style),
-            Paragraph(f"<b>{L['ai_engine']}:</b> {L['ai_engine_val']}", body_style)
+            Paragraph(f"<b>{_clean_pdf_text(L['status'], bold=True)}:</b> <b>{loc_overall_status}</b>", body_style),
+            Paragraph(f"<b>{_clean_pdf_text(L['ai_engine'], bold=True)}:</b> {_clean_pdf_text(L['ai_engine_val'])}", body_style)
         ]
     ]
     t_prof = Table(profile_data, colWidths=[270, 270])
@@ -1119,41 +1133,128 @@ def generate_diagnostic_evaluation_pdf(
         ('PADDING', (0,0), (-1,-1), 5),
     ]))
     story.append(t_prof)
-    story.append(Spacer(1, 14))
+    story.append(Spacer(1, 10))
+
+    # Optional Patient Clinical Note (Translated to English)
+    if patient_note_en and str(patient_note_en).strip():
+        note_tbl = Table([[
+            Paragraph(
+                f"<font color='#1D4ED8'><b>Patient Clinical Context (English):</b></font> {_clean_pdf_text(patient_note_en)}",
+                body_style
+            )
+        ]], colWidths=[540])
+        note_tbl.setStyle(TableStyle([
+            ('BACKGROUND', (0,0), (-1,-1), colors.HexColor("#EFF6FF")),
+            ('BOX', (0,0), (-1,-1), 1, colors.HexColor("#BFDBFE")),
+            ('PADDING', (0,0), (-1,-1), 6),
+        ]))
+        story.append(note_tbl)
+        story.append(Spacer(1, 10))
+
+    # Annotated Radiology / X-Ray / MRI Visual Localization Images (Red Circle Highlights)
+    annotated_images = annotated_images or []
+    valid_ann_imgs = []
+    for aimg in annotated_images:
+        if not isinstance(aimg, dict):
+            continue
+        raw_b = aimg.get("annotated_bytes")
+        if not raw_b and aimg.get("annotated_b64"):
+            try:
+                raw_b = base64.b64decode(aimg["annotated_b64"])
+            except Exception:
+                raw_b = None
+        if raw_b:
+            valid_ann_imgs.append((aimg, raw_b))
+
+    if valid_ann_imgs:
+        story.append(Paragraph(f"<b>{_clean_pdf_text('Radiology Visual Localization (Red-Circled Problem Areas)', bold=True)}</b>", sec_hdr_style))
+        story.append(Spacer(1, 6))
+        for aimg, img_bytes in valid_ann_imgs:
+            try:
+                pil_ann = PILImage.open(io.BytesIO(img_bytes))
+                if pil_ann.mode != "RGB":
+                    pil_ann = pil_ann.convert("RGB")
+                iw, ih = pil_ann.size
+                max_w_pt, max_h_pt = 460.0, 260.0
+                ratio = min(max_w_pt / max(iw, 1), max_h_pt / max(ih, 1))
+                disp_w, disp_h = iw * ratio, ih * ratio
+                out_img_buf = io.BytesIO()
+                pil_ann.save(out_img_buf, format="JPEG", quality=85, optimize=True)
+                out_img_buf.seek(0)
+                rl_ann = RLImage(out_img_buf, width=disp_w, height=disp_h)
+
+                regs = aimg.get("regions") or []
+                reg_labels = "; ".join(f"#{r.get('index', i+1)} {r.get('label', 'Abnormality')}" for i, r in enumerate(regs))
+                cap_txt = f"<b>{_clean_pdf_text(aimg.get('filename', 'Imaging Scan'), bold=True)}</b>"
+                if reg_labels:
+                    cap_txt += f" - Localized: {_clean_pdf_text(reg_labels)}"
+
+                img_card = Table(
+                    [[rl_ann], [Paragraph(cap_txt, body_style)]],
+                    colWidths=[540]
+                )
+                img_card.setStyle(TableStyle([
+                    ('BACKGROUND', (0,0), (-1,-1), colors.HexColor("#FEF2F2")),
+                    ('BOX', (0,0), (-1,-1), 1.2, ALERT_RED),
+                    ('ALIGN', (0,0), (0,0), 'CENTER'),
+                    ('VALIGN', (0,0), (-1,-1), 'MIDDLE'),
+                    ('PADDING', (0,0), (-1,-1), 6),
+                ]))
+                story.append(KeepTogether(img_card))
+                story.append(Spacer(1, 10))
+            except Exception as img_err:
+                print(f"PDF radiology image embed note: {img_err}")
 
     # Detailed Findings / Parameters Table
     if findings:
-        story.append(Paragraph(f"<b>{L['sec_findings']}</b>", sec_hdr_style))
+        story.append(Paragraph(f"<b>{_clean_pdf_text(L['sec_findings'], bold=True)}</b>", sec_hdr_style))
         story.append(Spacer(1, 6))
         
         table_rows = [
             [
-                Paragraph(f"<b>{L['th_item']}</b>", body_bold),
-                Paragraph(f"<b>{L['th_val']}</b>", body_bold),
-                Paragraph(f"<b>{L['th_ref']}</b>", body_bold),
-                Paragraph(f"<b>{L['th_status']}</b>", body_bold),
-                Paragraph(f"<b>{L['th_exp']}</b>", body_bold)
+                Paragraph(f"<b>{_clean_pdf_text(L['th_item'], bold=True)}</b>", body_bold),
+                Paragraph(f"<b>{_clean_pdf_text(L['th_val'], bold=True)}</b>", body_bold),
+                Paragraph(f"<b>{_clean_pdf_text(L['th_ref'], bold=True)}</b>", body_bold),
+                Paragraph(f"<b>{_clean_pdf_text(L['th_status'], bold=True)}</b>", body_bold),
+                Paragraph(f"<b>{_clean_pdf_text(L['th_exp'], bold=True)}</b>", body_bold)
             ]
         ]
-        for f in findings[:15]:
+        for f in findings:
             if isinstance(f, dict):
-                name = f.get("test_name") or f.get("extracted_name") or f.get("finding_name") or f.get("english_name", "Parameter")
-                val = f.get("value") or f.get("frequency", "-")
+                name = (
+                    f.get("test_name")
+                    or f.get("extracted_name")
+                    or f.get("finding_name")
+                    or f.get("parameter")
+                    or f.get("medicine_name")
+                    or f.get("name")
+                    or f.get("structure")
+                    or f.get("english_name")
+                    or "Parameter"
+                )
+                val = f.get("value") or f.get("dosage") or f.get("frequency") or f.get("observation") or f.get("finding") or "-"
                 unit = f.get("unit", "")
                 val_str = f"{val} {unit}".strip()
-                ref = f.get("reference_range") or f.get("timing") or f.get("modality", "Standard")
-                st_val = f.get("status") or f.get("severity", "Normal")
-                exp = f.get("explanation") or f.get("action_advice") or f.get("purpose") or f.get("recommendation", "Evaluated")
+                ref = f.get("reference_range") or f.get("timing") or f.get("modality") or f.get("source_doc") or "Standard"
+                st_val = str(f.get("status") or f.get("severity") or "Normal")
+                exp = (
+                    f.get("explanation")
+                    or f.get("action_advice")
+                    or f.get("purpose")
+                    or f.get("recommendation")
+                    or f.get("clinical_notes")
+                    or "Evaluated"
+                )
                 
                 table_rows.append([
                     Paragraph(_clean_pdf_text(name), body_style),
                     Paragraph(_clean_pdf_text(val_str), body_style),
                     Paragraph(_clean_pdf_text(ref), body_style),
-                    Paragraph(f"<b>{_clean_pdf_text(st_val.upper())}</b>", body_bold),
-                    Paragraph(_clean_pdf_text(exp[:160]), body_style)
+                    Paragraph(f"<b>{_clean_pdf_text(st_val.upper(), bold=True)}</b>", body_bold),
+                    Paragraph(_clean_pdf_text(str(exp)[:220]), body_style)
                 ])
 
-        t_findings = Table(table_rows, colWidths=[120, 75, 75, 70, 200])
+        t_findings = Table(table_rows, colWidths=[120, 75, 75, 70, 200], repeatRows=1)
         t_findings.setStyle(TableStyle([
             ('BACKGROUND', (0,0), (-1,0), colors.HexColor("#EFF6FF")),
             ('BOX', (0,0), (-1,-1), 1, BORDER_COLOR),
@@ -1166,7 +1267,7 @@ def generate_diagnostic_evaluation_pdf(
 
     # AI Clinical Guide Excerpt
     if breakdown_text and len(breakdown_text.strip()) > 30:
-        story.append(Paragraph(f"<b>{L['sec_guide']}</b>", sec_hdr_style))
+        story.append(Paragraph(f"<b>{_clean_pdf_text(L['sec_guide'], bold=True)}</b>", sec_hdr_style))
         story.append(Spacer(1, 6))
         # Add sanitized lines
         for para in breakdown_text.split("\n\n"):
@@ -1178,9 +1279,9 @@ def generate_diagnostic_evaluation_pdf(
 
     # Clinical Advisory
     advisory_content = [
-        Paragraph(f"<font color='#EA580C'><b>{L['advisory_title']}</b></font>", body_bold),
+        Paragraph(f"<font color='#EA580C'><b>{_clean_pdf_text(L['advisory_title'], bold=True)}</b></font>", body_bold),
         Spacer(1, 2),
-        Paragraph(L['advisory_text'], body_style)
+        Paragraph(_clean_pdf_text(L['advisory_text']), body_style)
     ]
     t_adv = Table([[advisory_content]], colWidths=[540])
     t_adv.setStyle(TableStyle([
@@ -1253,7 +1354,7 @@ def generate_scan_record_pdf(scan: dict) -> io.BytesIO:
             "lifestyle_guidance": details.get("lifestyle_guidance", []),
             "precautions": details.get("precautions", [])
         }
-        return generate_pdf_report(pdf_user_ctx, t_res, care_res)
+        return generate_pdf_report(pdf_user_ctx, t_res, care_res, lang_code=scan_lang)
         
     else:
         # Diagnostic Evaluation / Report / Prescription / Radiology
@@ -1269,6 +1370,8 @@ def generate_scan_record_pdf(scan: dict) -> io.BytesIO:
         total_eval = len(findings)
         abnormal_count = details.get("abnormal_count", 0)
         overall_status = "Attention Needed" if abnormal_count > 0 else "All Normal"
+        patient_note_en = details.get("patient_note_en") or u_inputs.get("patient_note_en") or ""
+        annotated_images = details.get("annotated_images") or []
         
         return generate_diagnostic_evaluation_pdf(
             doc_name=f"{doc_name} ({patient_name})",
@@ -1280,7 +1383,9 @@ def generate_scan_record_pdf(scan: dict) -> io.BytesIO:
             total_eval=total_eval,
             abnormal_count=abnormal_count,
             overall_status=overall_status,
-            lang_code=scan_lang
+            lang_code=scan_lang,
+            patient_note_en=patient_note_en,
+            annotated_images=annotated_images
         )
 
 

@@ -71,7 +71,7 @@ PATIENT PROFILE: Age: {age_group}, Gender: {gender}
 LANGUAGE: Provide explanations and advice in {lang_label}.
 
 DOCUMENT TEXT EXCERPT:
-\"\"\"{raw_text[:2800]}\"\"\"
+\"\"\"{raw_text[:10000]}\"\"\"
 
 CRITICAL INSTRUCTIONS:
 1. Extract ALL key clinical parameters, patient details, diagnoses, triage findings, vitals, and physician notes.

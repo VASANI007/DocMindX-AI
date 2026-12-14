@@ -2208,24 +2208,48 @@ def _build_local_dataset_fallback(
         }
 
     is_uncertain_or_emergency = is_emergency or not top_condition or any(k in cond_lower for k in [
-        "acute", "shock", "rabies", "glaucoma", "cardiac", "stroke", "coronary", "cancer", "trauma", "unspecified", "investigation", "chronic"
+        "acute", "shock", "rabies", "glaucoma", "cardiac", "stroke", "coronary", "cancer",
+        "leukemia", "lymphoma", "myeloma", "tumor", "infarction", "kidney failure", "renal",
+        "sepsis", "hemorrhage", "trauma", "unspecified", "investigation", "chronic"
     ])
+
+    # Load disease-specific dietary guidance from india_major_diseases.csv when matched
+    major_csv_diet = ""
+    major_csv_specialist = ""
+    if top_condition:
+        try:
+            import pandas as pd
+            m_path = os.path.join(os.path.dirname(__file__), "..", "..", "datasets", "disease", "india_major_diseases.csv")
+            if os.path.exists(m_path):
+                df_maj = pd.read_csv(m_path)
+                m_rows = df_maj[df_maj["disease_name"].str.lower().apply(lambda x: cond_lower in str(x).lower() or str(x).lower() in cond_lower)]
+                if not m_rows.empty:
+                    major_csv_diet = str(m_rows.iloc[0].get("diet", "") or "").strip()
+                    major_csv_specialist = str(m_rows.iloc[0].get("specialist", "") or "").strip()
+        except Exception:
+            pass
 
     # Fallback Warning Message, Dietary & Clinical Care
     if lang_code == "hi":
         warning_msg = " [ऑफलाइन क्लिनिकल डेटासेट मोड]: लाइव AI API से संपर्क नहीं हो सका। मानकीकृत स्थानीय डेटासेट से डेटा दिखाया जा रहा है।"
         recovery_txt = "रिकवरी की समय-सीमा डॉक्टर द्वारा सटीक जांच, अंतर्निहित कारण और उपचार पर निर्भर करती है।" if is_uncertain_or_emergency else f"साधारण {top_condition or 'लक्षणों'} में आमतौर पर 5 – 7 दिन (उचित दवा, पर्याप्त आराम और तरल पदार्थों के सेवन के साथ)।"
-        summary_txt = f"क्लिनिकल विश्लेषण के अनुसार लक्षण {top_condition or 'संक्रमण'} की ओर संकेत करते हैं। पर्याप्त विश्राम और समय पर दवा लेने की सलाह दी जाती है।"
-        foods_to_eat = [
-            f"{top_condition or 'बीमारी'} में सुपाच्य और पौष्टिक भोजन जैसे मूंग दाल की खिचड़ी, दलिया या सूप लें।",
-            "ताजे फल, उबली सब्जियां और पर्याप्त प्रोटीन युक्त आहार लें।",
-            "नारियल पानी, ओआरएस और गुनगुने तरल पदार्थों का सेवन करें।"
-        ]
+        if is_uncertain_or_emergency:
+            spec_note = f" ({major_csv_specialist})" if major_csv_specialist else ""
+            summary_txt = f"क्लिनिकल मूल्यांकन {top_condition or 'गंभीर स्थिति'} की ओर संकेत करता है। सटीक पुष्टि और उपचार के लिए शीघ्र विशेषज्ञ चिकित्सक{spec_note} से परामर्श एवं सुझाए गए डायग्नोस्टिक टेस्ट कराना आवश्यक है।"
+        else:
+            summary_txt = f"क्लिनिकल विश्लेषण के अनुसार लक्षण {top_condition or 'संक्रमण'} की ओर संकेत करते हैं। पर्याप्त विश्राम और समय पर दवा लेने की सलाह दी जाती है।"
+        foods_to_eat = (
+            [major_csv_diet] if major_csv_diet else [
+                f"{top_condition or 'बीमारी'} में सुपाच्य और पौष्टिक भोजन जैसे मूंग दाल की खिचड़ी, दलिया या सूप लें।",
+                "ताजे फल, उबली सब्जियां और पर्याप्त प्रोटीन युक्त आहार लें।",
+                "नारियल पानी, ओआरएस और गुनगुने तरल पदार्थों का सेवन करें।"
+            ]
+        )
         foods_to_avoid = [
             "तेल-मसालेदार, तले हुए और भारी गरिष्ठ भोजन से बचें।",
             "अत्यधिक कैफीन, जंक फूड और पैकेट बंद मीठे पेय पदार्थों से परहेज करें।"
         ]
-        hyd_advice = "प्रतिदिन 2.5 से 3 लीटर साफ गुनगुना पानी या ओआरएस घोल पिएं।"
+        hyd_advice = "चिकित्सक द्वारा निर्धारित तरल पदार्थ सीमा का पालन करें (बिना डॉक्टर सलाह के अत्यधिक तरल न लें)।" if has_renal_failure_indications else "प्रतिदिन 2.5 से 3 लीटर साफ गुनगुना/उबला पानी पिएं।"
         clinical_dos = [
             "सभी दवाएं डॉक्टर या फार्मासिस्ट के निर्देशानुसार सही समय पर लें।",
             "शरीर को 7-8 घंटे का पर्याप्त विश्राम दें और तनाव से बचें।",
@@ -2244,17 +2268,23 @@ def _build_local_dataset_fallback(
     elif lang_code == "gu":
         warning_msg = " [ઓફલાઇન ક્લિનિકલ ડેટાસેટ મોડ]: લાઈવ AI API કનેક્ટ થઈ શક્યું નથી. સ્થાનિક પ્રમાણિત ડેટાસેટ દર્શાવવામાં આવી રહ્યું છે."
         recovery_txt = "રિકવરીનો સમયગાળો તબીબી તપાસ, ચોક્કસ નિદાન અને યોગ્ય સારવાર પર આધાર રાખે છે." if is_uncertain_or_emergency else f"સામાન્ય {top_condition or 'લક્ષણો'} માં સામાન્ય રીતે 5 – 7 દિવસ (સાચી દવા, પૂરતો આરામ અને પ્રવાહીના સેવન સાથે)."
-        summary_txt = f"ક્લિનિકલ વિશ્લેષણ મુજબ લક્ષણો {top_condition or 'ચેપ / સંક્રમણ'} સૂચવે છે. પૂરતો આરામ અને સમયસર દવા લેવાની ભલામણ કરવામાં આવે છે."
-        foods_to_eat = [
-            f"{top_condition or 'રિકવરી'} દરમિયાન સરળતાથી પચી જાય તેવો હળવો ખોરાક જેમ કે મગની દાળની ખીચડી, રાબ અને સૂપ લો.",
-            "તાજા મોસમી ફળો અને પ્રોટીનયુક્ત આહારનું સેવન કરો.",
-            "નાળિયેર પાણી, ઓઆરએસ અને ગરમ પ્રવાહીથી હાઇડ્રેશન જાળવી રાખો."
-        ]
+        if is_uncertain_or_emergency:
+            spec_note = f" ({major_csv_specialist})" if major_csv_specialist else ""
+            summary_txt = f"ક્લિનિકલ મૂલ્યાંકન {top_condition or 'ગંભીર સ્થિતિ'} તરફ નિર્દેશ કરે છે. ચોક્કસ નિદાન અને સારવાર માટે તાત્કાલિક નિષ્ણાત ડૉક્ટર{spec_note} ની સલાહ અને જરૂરી લેબ/ઈમેજિંગ ટેસ્ટ કરાવવા જરૂરી છે."
+        else:
+            summary_txt = f"ક્લિનિકલ વિશ્લેષણ મુજબ લક્ષણો {top_condition or 'ચેપ / સંક્રમણ'} સૂચવે છે. પૂરતો આરામ અને સમયસર દવા લેવાની ભલામણ કરવામાં આવે છે."
+        foods_to_eat = (
+            [major_csv_diet] if major_csv_diet else [
+                f"{top_condition or 'રિકવરી'} દરમિયાન સરળતાથી પચી જાય તેવો હળવો ખોરાક જેમ કે મગની દાળની ખીચડી, રાબ અને સૂપ લો.",
+                "તાજા મોસમી ફળો અને પ્રોટીનયુક્ત આહારનું સેવન કરો.",
+                "નાળિયેર પાણી, ઓઆરએસ અને ગરમ પ્રવાહીથી હાઇડ્રેશન જાળવી રાખો."
+            ]
+        )
         foods_to_avoid = [
             "તળેલો, વધુ મસાલેદાર, ભારે અને બહારનો બિનઆરોગ્યપ્રદ ખોરાક ટાળો.",
             "વધુ પડતી ખાંડવાળા પીણાં અને ઠંડી વસ્તુઓથી દૂર રહો."
         ]
-        hyd_advice = "દરરોજ 2.5 થી 3 લિટર ચોખ્ખું નવશેકું પાણી અથવા પ્રવાહીનું સેવન કરો."
+        hyd_advice = "તબીબે નક્કી કરેલી પ્રવાહીની મર્યાદાનું કડક પાલન કરો." if has_renal_failure_indications else "દરરોજ 2.5 થી 3 લિટર ચોખ્ખું નવશેકું/ઉકાળેલું પાણી પીવો."
         clinical_dos = [
             "દવાઓ નિયમિતપણે અને યોગ્ય માત્રામાં જમ્યા પછી/પહેલાં લો.",
             "શરીરને પૂરતો આરામ આપો અને તણાવ મુક્ત રહો.",
@@ -2273,17 +2303,23 @@ def _build_local_dataset_fallback(
     else:
         warning_msg = " [Offline Clinical Dataset Fallback Active]: Live AI APIs could not be reached. Displaying standardized local clinical dataset."
         recovery_txt = "Recovery timeframe depends on clinical evaluation and definitive diagnosis by a healthcare professional." if is_uncertain_or_emergency else f"Expected recovery typically ranges from 5 – 7 days for uncomplicated {top_condition or 'acute illness'} with adequate rest, hydration, and proper supportive care."
-        summary_txt = f"Clinical triage shows symptoms aligning with {top_condition or 'acute illness'}. Prompt hydration and symptomatic management indicated."
-        foods_to_eat = [
-            f"Eat freshly prepared, nutrient-dense, easily digestible meals (khichdi, oats, clear vegetable soups) for {top_condition or 'recovery'}.",
-            "Include fresh Vitamin C-rich fruits and lean protein to support cellular healing.",
-            "Drink oral rehydration solutions, coconut water, or warm broths."
-        ]
+        if is_uncertain_or_emergency:
+            spec_note = f" ({major_csv_specialist})" if major_csv_specialist else ""
+            summary_txt = f"Clinical assessment indicates findings compatible with {top_condition or 'a high-priority clinical condition'}. Prompt consultation with a specialist{spec_note} and confirmatory diagnostic testing are strongly recommended before initiating definitive therapy."
+        else:
+            summary_txt = f"Clinical triage shows symptoms aligning with {top_condition or 'acute illness'}. Prompt hydration and symptomatic management indicated."
+        foods_to_eat = (
+            [major_csv_diet] if major_csv_diet else [
+                f"Eat freshly prepared, nutrient-dense, easily digestible meals (khichdi, oats, clear vegetable soups) for {top_condition or 'recovery'}.",
+                "Include fresh Vitamin C-rich fruits and lean protein to support cellular healing.",
+                "Drink oral rehydration solutions, coconut water, or warm broths."
+            ]
+        )
         foods_to_avoid = [
             "Avoid deep-fried, heavily spiced, greasy, and ultra-processed foods.",
             "Avoid unpasteurized dairy, raw undercooked meats, and excessive refined sugars."
         ]
-        hyd_advice = "Drink 2.5 – 3.0 Liters of clean water or warm fluids daily."
+        hyd_advice = "Follow physician-directed fluid restriction strictly." if has_renal_failure_indications else "Drink 2.5 – 3.0 Liters of clean or boiled water daily."
         clinical_dos = [
             "Take all prescribed medications strictly as directed with proper food timings.",
             "Ensure 7 – 9 hours of restful sleep to optimize immune recovery.",

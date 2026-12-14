@@ -1,10 +1,10 @@
 {
-  "timestamp": "2026-10-21T12:09:26Z",
+  "timestamp": "2026-12-14T17:08:04Z",
   "total_evaluated": 425,
   "total_passed": 425,
   "total_failed": 0,
   "overall_pass_rate_pct": 100.0,
-  "total_elapsed_seconds": 204.38,
+  "total_elapsed_seconds": 246.94,
   "suites": [
     {
       "category": "Category A: Demographics (Step 1)",
@@ -15,8 +15,8 @@
       "failed": 0,
       "total": 40,
       "status": "PASSED",
-      "elapsed_seconds": 5.27,
-      "stdout": "........................................                                 [100%]\n40 passed in 0.22s"
+      "elapsed_seconds": 4.82,
+      "stdout": "........................................                                 [100%]\n40 passed in 0.35s"
     },
     {
       "category": "Category B: Symptom Extraction & Normalization (Step 2)",
@@ -27,8 +27,8 @@
       "failed": 0,
       "total": 80,
       "status": "PASSED",
-      "elapsed_seconds": 25.32,
-      "stdout": "........................................................................ [ 90%]\n........                                                                 [100%]\n80 passed in 22.31s"
+      "elapsed_seconds": 60.02,
+      "stdout": "........................................................................ [ 90%]\n........                                                                 [100%]\n80 passed in 55.86s"
     },
     {
       "category": "Category C: Multilingual AI Validation (Step 2)",
@@ -39,8 +39,8 @@
       "failed": 0,
       "total": 50,
       "status": "PASSED",
-      "elapsed_seconds": 14.75,
-      "stdout": "..................................................                       [100%]\n50 passed in 12.27s"
+      "elapsed_seconds": 43.43,
+      "stdout": "..................................................                       [100%]\n50 passed in 39.24s"
     },
     {
       "category": "Category D: Medical History & Contraindications (Step 3)",
@@ -51,8 +51,8 @@
       "failed": 0,
       "total": 40,
       "status": "PASSED",
-      "elapsed_seconds": 2.76,
-      "stdout": "........................................                                 [100%]\n40 passed in 0.21s"
+      "elapsed_seconds": 4.81,
+      "stdout": "........................................                                 [100%]\n40 passed in 0.36s"
     },
     {
       "category": "Category E: Voice & Image Workflow (Step 2)",
@@ -63,8 +63,8 @@
       "failed": 0,
       "total": 30,
       "status": "PASSED",
-      "elapsed_seconds": 27.14,
-      "stdout": "..............................                                           [100%]\n30 passed in 24.80s"
+      "elapsed_seconds": 66.7,
+      "stdout": "..............................                                           [100%]\n30 passed in 59.02s"
     },
     {
       "category": "Category F: Clinical Triage & Recommendations (Step 4)",
@@ -75,8 +75,8 @@
       "failed": 0,
       "total": 40,
       "status": "PASSED",
-      "elapsed_seconds": 37.86,
-      "stdout": "........................................                                 [100%]\n40 passed in 35.14s"
+      "elapsed_seconds": 10.35,
+      "stdout": "........................................                                 [100%]\n40 passed in 4.14s"
     },
     {
       "category": "Category G: Persistence & State Isolation",
@@ -87,8 +87,8 @@
       "failed": 0,
       "total": 20,
       "status": "PASSED",
-      "elapsed_seconds": 27.73,
-      "stdout": "....................                                                     [100%]\n20 passed in 24.77s"
+      "elapsed_seconds": 6.61,
+      "stdout": "....................                                                     [100%]\n20 passed in 1.91s"
     },
     {
       "category": "Randomized Property Testing (Fixed Seed 20261021)",
@@ -99,8 +99,8 @@
       "failed": 0,
       "total": 25,
       "status": "PASSED",
-      "elapsed_seconds": 36.22,
-      "stdout": ".........................                                                [100%]\n25 passed in 33.79s"
+      "elapsed_seconds": 7.22,
+      "stdout": ".........................                                                [100%]\n25 passed in 3.06s"
     },
     {
       "category": "Stage 3: Held-Out Unseen Test Suite",
@@ -111,8 +111,8 @@
       "failed": 0,
       "total": 100,
       "status": "PASSED",
-      "elapsed_seconds": 27.33,
-      "stdout": "........................................................................ [ 72%]\n............................                                             [100%]\n100 passed in 24.79s"
+      "elapsed_seconds": 42.99,
+      "stdout": "........................................................................ [ 72%]\n............................                                             [100%]\n100 passed in 38.68s"
     }
   ]
 }
