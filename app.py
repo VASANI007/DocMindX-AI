@@ -8115,97 +8115,7 @@ elif st.session_state["active_panel"] == "Medical Report":
                 st.session_state["p2_step"] = 2
                 st.rerun()
 
-    # ----------------- STEP 2: ANALYSIS (OCR TEXT STREAM & EXTRACTION ONLY) -----------------
-    elif p2_cur_step == 2:
-        uploaded_files_data = st.session_state.get("p2_uploaded_files_data", [])
-        raw_extracted = st.session_state.get("p2_cached_doc_text", "")
-        age_for_report = st.session_state.get("p2_age", "Adult")
-        gender_for_report = st.session_state.get("p2_gender", "Male")
-        trans_note_en = str(st.session_state.get("p2_user_note_en", "") or "").strip()
-
-        with st.container(key="med_report_ocr_card", border=True):
-            safe_markdown(f"""
-            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; flex-wrap: wrap; gap: 8px;">
-                <div style="display: flex; align-items: center; gap: 12px;">
-                    <div style="width: 40px; height: 40px; border-radius: 12px; background: rgba(16, 185, 129, 0.1); display: flex; align-items: center; justify-content: center;">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-                            <polyline points="14 2 14 8 20 8"/>
-                            <line x1="16" y1="13" x2="8" y2="13"/>
-                            <line x1="16" y1="17" x2="8" y2="17"/>
-                        </svg>
-                    </div>
-                    <div>
-                        <b style="font-size: 1.05rem; color: var(--mm-text-primary); display: block;">{T.get("p2_ocr_title", "OCR Text Stream & Extraction")}</b>
-                        <span style="font-size: 0.80rem; color: var(--mm-text-secondary);">{T.get("p2_ocr_sub", "Review the extracted clinical text stream below, then click 'Final Result' to generate your diagnostic report.")}</span>
-                    </div>
-                </div>
-                <span style="background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.4); color: #059669; font-weight: 700; font-size: 0.72rem; padding: 4px 12px; border-radius: 20px; display: inline-flex; align-items: center; gap: 6px;">
-                    <span style="width: 7px; height: 7px; border-radius: 50%; background: #10B981; display: inline-block;"></span>
-                    {len(uploaded_files_data)} DOCUMENT(S) EXTRACTED
-                </span>
-            </div>
-            <div class="mm-ocr-info-banner" style="font-size: 0.78rem; color: var(--mm-info-banner-color, #1D4ED8); background: var(--mm-info-banner-bg, #EFF6FF); border: 1px solid var(--mm-info-banner-border, #BFDBFE); border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; display: flex; align-items: center; gap: 8px;">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                    <circle cx="12" cy="12" r="10"/>
-                    <line x1="12" y1="16" x2="12" y2="12"/>
-                    <line x1="12" y1="8" x2="12.01" y2="8"/>
-                </svg>
-                <span>{T.get("p2_ocr_tip", "Read-only copyable OCR text stream extracted from your uploaded files. Click 'Final Result' below when ready.")}</span>
-            </div>
-            """)
-
-            if raw_extracted and raw_extracted.strip():
-                st.text_area(
-                    "Extracted OCR Text Stream",
-                    value=raw_extracted,
-                    height=260,
-                    disabled=True,
-                    label_visibility="collapsed"
-                )
-            elif any(f.get("ext") in ("png", "jpg", "jpeg") for f in uploaded_files_data):
-                safe_markdown("""
-                <div style="background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.35); border-radius: 8px; padding: 18px; margin-top: 4px; min-height: 110px; display: flex; flex-direction: column; justify-content: center; text-align: center; align-items: center;">
-                    <b style="color: #2563EB; font-size: 0.96rem; margin-bottom: 6px;">Medical Image(s) Ready for Visual Scan Analysis</b>
-                    <span style="font-size: 0.84rem; color: var(--mm-text-secondary); line-height: 1.5; max-width: 560px; margin: 0 auto;">
-                        Minimal printed text detected on scan image film(s) (e.g., X-Ray / MRI / Scan). Click <b>Final Result</b> below to run DocMindX Vision Red-Circle Localization &amp; Zoom Inspection.
-                    </span>
-                </div>
-                """)
-            else:
-                safe_markdown("""
-                <div style="background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 8px; padding: 16px; margin-top: 4px; min-height: 100px; display: flex; flex-direction: column; justify-content: center; text-align: center; align-items: center;">
-                    <b style="color: #EF4444; font-size: 0.95rem; margin-bottom: 6px;">No Valid Medical Text Detected</b>
-                    <span style="font-size: 0.84rem; color: var(--mm-text-secondary); line-height: 1.5; max-width: 520px; margin: 0 auto;">
-                        The uploaded PDF does not contain readable clinical parameters. Please go Back and upload a clearer document or add your clinical note.
-                    </span>
-                </div>
-                """)
-
-            if trans_note_en:
-                safe_markdown(f"""
-                <div style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.35); border-radius: 8px; padding: 10px 14px; margin-top: 10px; font-size: 0.82rem; color: var(--mm-text-primary);">
-                    <b style="color: #059669;">Clinical Context Translated (English):</b> {html.escape(trans_note_en)}
-                </div>
-                """)
-
-            st.markdown("<div style='height: 12px;'></div>", unsafe_allow_html=True)
-            s2_btn_col1, s2_btn_col2 = st.columns([1, 2], gap="medium")
-            with s2_btn_col1:
-                back_to_step1_btn = st.button(
-                    T.get("btn_back_upload", "← Back: Upload & Profile"),
-                    key="btn_p2_back_to_upload",
-                    use_container_width=True
-                )
-            with s2_btn_col2:
-                final_result_btn = st.button(
-                    T.get("btn_final_result", "Final Result ->"),
-                    key="btn_p2_final_result",
-                    type="primary",
-                    use_container_width=True
-                )
-
-        # BioPortal Clinical Ontology Lookup (Contained in clean expandable drawer)
+        # BioPortal Clinical Ontology Lookup (Contained in clean expandable drawer in Step 1)
         with st.expander(" " + T.get("p2_bioportal_title", "BioPortal Clinical Ontology Lookup"), expanded=False):
             st.markdown(f"""
             <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 12px;">
@@ -8344,6 +8254,96 @@ elif st.session_state["active_panel"] == "Medical Report":
                             st.markdown(card_html, unsafe_allow_html=True)
                     else:
                         st.info(f"No direct ontology mapping found for '{active_bp_query}'. Try searching for generic condition or medication names.")
+
+    # ----------------- STEP 2: ANALYSIS (OCR TEXT STREAM & EXTRACTION ONLY) -----------------
+    elif p2_cur_step == 2:
+        uploaded_files_data = st.session_state.get("p2_uploaded_files_data", [])
+        raw_extracted = st.session_state.get("p2_cached_doc_text", "")
+        age_for_report = st.session_state.get("p2_age", "Adult")
+        gender_for_report = st.session_state.get("p2_gender", "Male")
+        trans_note_en = str(st.session_state.get("p2_user_note_en", "") or "").strip()
+
+        with st.container(key="med_report_ocr_card", border=True):
+            safe_markdown(f"""
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; flex-wrap: wrap; gap: 8px;">
+                <div style="display: flex; align-items: center; gap: 12px;">
+                    <div style="width: 40px; height: 40px; border-radius: 12px; background: rgba(16, 185, 129, 0.1); display: flex; align-items: center; justify-content: center;">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                            <polyline points="14 2 14 8 20 8"/>
+                            <line x1="16" y1="13" x2="8" y2="13"/>
+                            <line x1="16" y1="17" x2="8" y2="17"/>
+                        </svg>
+                    </div>
+                    <div>
+                        <b style="font-size: 1.05rem; color: var(--mm-text-primary); display: block;">{T.get("p2_ocr_title", "OCR Text Stream & Extraction")}</b>
+                        <span style="font-size: 0.80rem; color: var(--mm-text-secondary);">{T.get("p2_ocr_sub", "Review the extracted clinical text stream below, then click 'Final Result' to generate your diagnostic report.")}</span>
+                    </div>
+                </div>
+                <span style="background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.4); color: #059669; font-weight: 700; font-size: 0.72rem; padding: 4px 12px; border-radius: 20px; display: inline-flex; align-items: center; gap: 6px;">
+                    <span style="width: 7px; height: 7px; border-radius: 50%; background: #10B981; display: inline-block;"></span>
+                    {len(uploaded_files_data)} DOCUMENT(S) EXTRACTED
+                </span>
+            </div>
+            <div class="mm-ocr-info-banner" style="font-size: 0.78rem; color: var(--mm-info-banner-color, #1D4ED8); background: var(--mm-info-banner-bg, #EFF6FF); border: 1px solid var(--mm-info-banner-border, #BFDBFE); border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; display: flex; align-items: center; gap: 8px;">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="10"/>
+                    <line x1="12" y1="16" x2="12" y2="12"/>
+                    <line x1="12" y1="8" x2="12.01" y2="8"/>
+                </svg>
+                <span>{T.get("p2_ocr_tip", "Read-only copyable OCR text stream extracted from your uploaded files. Click 'Final Result' below when ready.")}</span>
+            </div>
+            """)
+
+            if raw_extracted and raw_extracted.strip():
+                st.text_area(
+                    "Extracted OCR Text Stream",
+                    value=raw_extracted,
+                    height=260,
+                    disabled=True,
+                    label_visibility="collapsed"
+                )
+            elif any(f.get("ext") in ("png", "jpg", "jpeg") for f in uploaded_files_data):
+                safe_markdown("""
+                <div style="background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.35); border-radius: 8px; padding: 18px; margin-top: 4px; min-height: 110px; display: flex; flex-direction: column; justify-content: center; text-align: center; align-items: center;">
+                    <b style="color: #2563EB; font-size: 0.96rem; margin-bottom: 6px;">Medical Image(s) Ready for Visual Scan Analysis</b>
+                    <span style="font-size: 0.84rem; color: var(--mm-text-secondary); line-height: 1.5; max-width: 560px; margin: 0 auto;">
+                        Minimal printed text detected on scan image film(s) (e.g., X-Ray / MRI / Scan). Click <b>Final Result</b> below to run DocMindX Vision Red-Circle Localization &amp; Zoom Inspection.
+                    </span>
+                </div>
+                """)
+            else:
+                safe_markdown("""
+                <div style="background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 8px; padding: 16px; margin-top: 4px; min-height: 100px; display: flex; flex-direction: column; justify-content: center; text-align: center; align-items: center;">
+                    <b style="color: #EF4444; font-size: 0.95rem; margin-bottom: 6px;">No Valid Medical Text Detected</b>
+                    <span style="font-size: 0.84rem; color: var(--mm-text-secondary); line-height: 1.5; max-width: 520px; margin: 0 auto;">
+                        The uploaded PDF does not contain readable clinical parameters. Please go Back and upload a clearer document or add your clinical note.
+                    </span>
+                </div>
+                """)
+
+            if trans_note_en:
+                safe_markdown(f"""
+                <div style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.35); border-radius: 8px; padding: 10px 14px; margin-top: 10px; font-size: 0.82rem; color: var(--mm-text-primary);">
+                    <b style="color: #059669;">Clinical Context Translated (English):</b> {html.escape(trans_note_en)}
+                </div>
+                """)
+
+            st.markdown("<div style='height: 12px;'></div>", unsafe_allow_html=True)
+            s2_btn_col1, s2_btn_col2 = st.columns([1, 2], gap="medium")
+            with s2_btn_col1:
+                back_to_step1_btn = st.button(
+                    T.get("btn_back_upload", "← Back: Upload & Profile"),
+                    key="btn_p2_back_to_upload",
+                    use_container_width=True
+                )
+            with s2_btn_col2:
+                final_result_btn = st.button(
+                    T.get("btn_final_result", "Final Result ->"),
+                    key="btn_p2_final_result",
+                    type="primary",
+                    use_container_width=True
+                )
 
         if back_to_step1_btn:
             st.session_state["p2_step"] = 1
