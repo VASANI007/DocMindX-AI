@@ -219,6 +219,101 @@ INSTRUCTIONS:
     return f"Based on your assessment for {top_condition}, please follow the prescribed dosage and food timing instructions carefully. If symptoms persist or cause discomfort, consult a doctor immediately."
 
 
+def fetch_verified_clinical_references(
+    findings: list = None,
+    patient_note_en: str = "",
+    max_terms: int = 3,
+    offline: bool = False
+) -> list:
+    """
+    Enriches Medical Report Scan findings with verified biomedical references from
+    NIH MedlinePlus Health Topics and BioPortal (SNOMED-CT / LOINC / MeSH).
+    Fails gracefully offline without blocking clinical output.
+    """
+    if offline:
+        return []
+    findings = findings or []
+    candidate_terms = []
+    seen = set()
+
+    def _push(term: str):
+        t = re.sub(r"\[(?:Radiology|Lab|Rx)\]\s*", "", str(term or "")).strip()
+        if not t or len(t) < 3 or t.lower() in ("parameter", "normal", "finding", "standard", "reviewed scan"):
+            return
+        if t.lower() not in seen:
+            seen.add(t.lower())
+            candidate_terms.append(t)
+
+    # Prioritize abnormal/high-severity items first
+    for f in findings:
+        if not isinstance(f, dict):
+            continue
+        st_low = str(f.get("status") or f.get("severity") or "").strip().lower()
+        if st_low in ("high", "low", "abnormal", "emergency", "critical", "medium", "moderate"):
+            _push(f.get("test_name") or f.get("extracted_name") or f.get("finding_name") or f.get("parameter") or f.get("structure") or f.get("finding"))
+    for f in findings:
+        if len(candidate_terms) >= max_terms:
+            break
+        if isinstance(f, dict):
+            _push(f.get("test_name") or f.get("extracted_name") or f.get("finding_name") or f.get("parameter") or f.get("structure") or f.get("finding"))
+
+    if not candidate_terms and patient_note_en:
+        # Extract key English symptom/trauma terms if no structured findings exist
+        for kw in ("fracture", "swelling", "dislocation", "hemoglobin", "glucose", "cholesterol", "creatinine", "infection", "pneumonia"):
+            if kw in patient_note_en.lower():
+                _push(kw.title())
+
+    refs = []
+    try:
+        from api.medlineplus import search_medlineplus_topics
+    except Exception:
+        search_medlineplus_topics = None
+    try:
+        from api.bioportal import search_bioportal_concept
+    except Exception:
+        search_bioportal_concept = None
+
+    for term in candidate_terms[:max_terms]:
+        added_for_term = False
+        if search_medlineplus_topics:
+            try:
+                topics = search_medlineplus_topics(term, retmax=1)
+                if topics:
+                    top_t = topics[0]
+                    refs.append({
+                        "term": term,
+                        "title": top_t.get("title") or term,
+                        "summary": top_t.get("snippet") or "",
+                        "source": "NIH MedlinePlus",
+                        "url": top_t.get("url") or "https://medlineplus.gov",
+                        "ontology_code": "",
+                    })
+                    added_for_term = True
+            except Exception:
+                pass
+        if search_bioportal_concept:
+            try:
+                bp_hits = search_bioportal_concept(term, page_size=1)
+                if bp_hits:
+                    b0 = bp_hits[0]
+                    c_id = str(b0.get("concept_id") or "")
+                    ont = str(b0.get("ontology") or "BioPortal")
+                    if added_for_term and refs and refs[-1]["term"] == term:
+                        refs[-1]["ontology_code"] = f"{ont}: {c_id.rsplit('/', 1)[-1]}" if c_id else ont
+                    elif b0.get("prefLabel"):
+                        refs.append({
+                            "term": term,
+                            "title": b0.get("prefLabel") or term,
+                            "summary": b0.get("definition") or f"Standardized biomedical concept ({ont}).",
+                            "source": f"BioPortal ({ont})",
+                            "url": c_id if c_id.startswith("http") else "",
+                            "ontology_code": c_id.rsplit("/", 1)[-1] if c_id else "",
+                        })
+            except Exception:
+                pass
+    return refs
+
+
 def generate_medical_report_comprehensive_breakdown(
     report_type: str,
     doc_text: str,
@@ -226,7 +321,8 @@ def generate_medical_report_comprehensive_breakdown(
     age_group: str = "Adult",
     gender: str = "Male",
     lang: str = "en",
-    patient_note_en: str = ""
+    patient_note_en: str = "",
+    clinical_references: list = None
 ) -> str:
     """
     Generates an automated, highly detailed, patient-friendly clinical interpretation
@@ -366,13 +462,19 @@ Red Flags (Seek Immediate Medical Attention):
 
     findings_summary = "\n".join(findings_lines) if findings_lines else "General findings extracted from report."
     note_block = f"\nPATIENT CLINICAL CONTEXT / PAIN / DOCTOR NOTES (Translated to English): {patient_note_en}\n" if patient_note_en and patient_note_en.strip() else ""
+    ref_lines = []
+    for ref in (clinical_references or [])[:4]:
+        if isinstance(ref, dict) and ref.get("summary"):
+            onto = f" [{ref['ontology_code']}]" if ref.get("ontology_code") else ""
+            ref_lines.append(f"- {ref.get('title', ref.get('term', 'Topic'))}{onto} ({ref.get('source', 'NIH')}): {ref.get('summary', '')[:220]}")
+    ref_block = ("\nVERIFIED CLINICAL REFERENCES (NIH MedlinePlus / BioPortal):\n" + "\n".join(ref_lines) + "\n") if ref_lines else ""
 
     prompt = f"""You are DocMindX AI — Senior Clinical Pathologist & Patient Health Advisor.
 Analyze this medical document and produce an exhaustive, deep, patient-friendly clinical guide.
 
 REPORT TYPE: {report_type}
 PATIENT DEMOGRAPHICS: Age Group: {age_group}, Biological Gender: {gender}
-{note_block}
+{note_block}{ref_block}
 EXTRACTED PARAMETERS & FINDINGS:
 {findings_summary}
 

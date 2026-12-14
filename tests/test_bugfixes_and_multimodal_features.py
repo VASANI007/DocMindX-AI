@@ -7,11 +7,13 @@ from unittest.mock import MagicMock, patch
 import pytest
 from PIL import Image
 
+from ai.chatbot.deep_explainer import fetch_verified_clinical_references
 from ai.disease_prediction.multilingual_symptom_extractor import (
     symptom_extractor,
     translate_clinical_note_to_english,
 )
 from ai.disease_prediction.predict import triage_engine
+from ai.report_ai.prescription import PrescriptionAnalyzer
 from ai.report_ai.radiology import radiology_analyzer
 from ai.utils.care_recommendations import _build_local_dataset_fallback
 from ai.utils.report_generator import (
@@ -169,16 +171,91 @@ class TestRadiologyRedCircleAnnotation:
             )
 
         assert res["has_abnormality"] is True
+        assert res["is_imaging_scan"] is True
         assert len(res["regions"]) == 1
         assert res["annotated_bytes"] is not None
+        assert res["zoomed_bytes"] is not None, "Expected zoomed close-up crop alongside annotated scan"
 
         ann = Image.open(io.BytesIO(res["annotated_bytes"]))
-        # Verify red pixels exist in the annotated image (R dominant)
-        red_pixels = [
-            p for p in ann.getdata()
-            if p[0] > 170 and p[1] < 95 and p[2] < 95
-        ]
-        assert len(red_pixels) > 40, "Expected visible red circle pixels on annotated scan"
+        zoom = Image.open(io.BytesIO(res["zoomed_bytes"]))
+        assert zoom.width >= 300 and zoom.height >= 200
+        # Verify red pixels exist in BOTH annotated and zoomed images
+        red_pixels_ann = [p for p in ann.getdata() if p[0] > 170 and p[1] < 95 and p[2] < 95]
+        red_pixels_zoom = [p for p in zoom.getdata() if p[0] > 170 and p[1] < 95 and p[2] < 95]
+        assert len(red_pixels_ann) > 40, "Expected visible red circle pixels on annotated scan"
+        assert len(red_pixels_zoom) > 40, "Expected visible red circle pixels on zoomed close-up scan"
+
+    def test_multi_scan_counts_six_and_five_images_in_pdf(self):
+        import pdfplumber
+
+        raw_img = Image.new("RGB", (400, 300), color=(25, 30, 40))
+        buf = io.BytesIO()
+        raw_img.save(buf, format="JPEG")
+        clean_bytes = buf.getvalue()
+
+        # Case 1: 3 abnormal scans -> 3 x 2 = 6 visual images at end of PDF
+        abn_entry = lambda fn: {
+            "filename": fn,
+            "has_abnormality": True,
+            "is_imaging_scan": True,
+            "annotated_bytes": clean_bytes,
+            "zoomed_bytes": clean_bytes,
+            "regions": [{"index": 1, "label": "Hairline Fracture", "severity": "High"}],
+        }
+        norm_entry = lambda fn: {
+            "filename": fn,
+            "has_abnormality": False,
+            "is_imaging_scan": True,
+            "annotated_bytes": None,
+            "zoomed_bytes": None,
+            "original_bytes": clean_bytes,
+            "regions": [],
+        }
+
+        pdf_6 = generate_diagnostic_evaluation_pdf(
+            doc_name="leg_scans_3.jpg",
+            doc_type="Diagnostic Imaging / Radiology Report",
+            age_group="Adult",
+            gender="Male",
+            findings=[{"structure": "Tibia", "finding": "Crack", "severity": "High", "clinical_notes": "Fracture line"}],
+            breakdown_text="### Summary\nThree abnormal scans reviewed.",
+            total_eval=3,
+            abnormal_count=3,
+            overall_status="Needs Attention",
+            lang_code="en",
+            patient_note_en="Right leg fracture suspected after fall",
+            annotated_images=[abn_entry("scan1.jpg"), abn_entry("scan2.jpg"), abn_entry("scan3.jpg")],
+        ).getvalue()
+
+        with pdfplumber.open(io.BytesIO(pdf_6)) as p6:
+            txt6 = "\n".join(pg.extract_text() or "" for pg in p6.pages)
+            img_count_6 = sum(len(pg.images) for pg in p6.pages)
+        assert "6 Large Images" in txt6
+        # Plus header/logo icons; must include at least 6 visual scan images
+        assert img_count_6 >= 6
+
+        # Case 2: 2 abnormal + 1 normal scan -> (2 x 2) + 1 = 5 visual images
+        pdf_5 = generate_diagnostic_evaluation_pdf(
+            doc_name="mixed_scans_3.jpg",
+            doc_type="Diagnostic Imaging / Radiology Report",
+            age_group="Adult",
+            gender="Male",
+            findings=[{"structure": "Tibia", "finding": "Crack", "severity": "High", "clinical_notes": "Fracture line"}],
+            breakdown_text="### Summary\nTwo abnormal and one normal scan reviewed.",
+            total_eval=3,
+            abnormal_count=2,
+            overall_status="Needs Attention",
+            lang_code="en",
+            patient_note_en="Pain in left shin",
+            annotated_images=[abn_entry("scan1.jpg"), abn_entry("scan2.jpg"), norm_entry("scan3_normal.jpg")],
+        ).getvalue()
+
+        with pdfplumber.open(io.BytesIO(pdf_5)) as p5:
+            txt5 = "\n".join(pg.extract_text() or "" for pg in p5.pages)
+            img_count_5 = sum(len(pg.images) for pg in p5.pages)
+        assert "5 Large Images" in txt5
+        assert img_count_5 >= 5
+        assert "Reviewed Scan" in txt5 and "Zoomed Injury" in txt5
 
 
 class TestMultiScriptPdfGeneration:
@@ -243,3 +320,36 @@ class TestMultiScriptPdfGeneration:
         assert "C95.9" in txt1 and ("DOCMINDX" in txt1.upper() or "Clinical" in txt1)
         assert "Right Lower Lobe" in txt2 and "Right chest pain for 3 days" in txt2
         assert total_embedded_images >= 1, "Expected annotated radiology image embedded in PDF"
+
+
+class TestClinicalEnrichmentAndSafetyUpgrades:
+    def test_radiology_trauma_pattern_flags_non_normal_severity(self):
+        res = radiology_analyzer._evaluate_with_patterns(
+            "X-Ray hand: patient slipped and weight fell on hand, hand became swollen and movements stopped.",
+            user_lang="en",
+        )
+        assert res["total_findings"] >= 1
+        assert res["overall_severity"] in ("Moderate", "Medium", "High", "Emergency")
+
+    def test_prescription_pairwise_ddi_screening_flags_warfarin_aspirin(self):
+        prescription_analyzer = PrescriptionAnalyzer()
+        rx_text = "Rx:\n1. Tab Warfarin 5mg 0-0-1 after food\n2. Tab Aspirin 75mg 1-0-0 after food"
+        with patch("ai.report_ai.prescription.search_drug_openfda", return_value={"status": "NO_RELEVANT_RESULT"}), \
+             patch("ai.report_ai.prescription.get_dailymed_medicine_summary", return_value=None):
+            res = prescription_analyzer.parse_prescription_text(rx_text, age_group="Senior (60+)")
+        assert res["total_medicines_identified"] == 2
+        assert res.get("safety_warnings"), "Expected Warfarin + Aspirin DDI warning"
+        assert any("INTERACTION CAUTION" in str(m.get("info", {}).get("warnings", "")) for m in res["medicines"])
+
+    def test_verified_clinical_references_offline_and_mocked(self):
+        assert fetch_verified_clinical_references([{"finding": "Fracture"}], offline=True) == []
+        mock_topics = [{"title": "Broken Bones", "snippet": "Fracture care guidance.", "url": "https://medlineplus.gov/fractures.html"}]
+        mock_bp = [{"prefLabel": "Fracture of bone", "ontology": "SNOMEDCT", "concept_id": "http://snomed.info/id/125605004"}]
+        with patch("api.medlineplus.search_medlineplus_topics", return_value=mock_topics), \
+             patch("api.bioportal.search_bioportal_concept", return_value=mock_bp):
+            refs = fetch_verified_clinical_references(
+                [{"structure": "Radius", "finding": "Bone Fracture", "severity": "High"}],
+                patient_note_en="Swollen wrist after fall",
+            )
+        assert refs and refs[0]["source"] == "NIH MedlinePlus"
+        assert "SNOMEDCT" in refs[0]["ontology_code"]

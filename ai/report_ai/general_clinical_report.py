@@ -99,7 +99,7 @@ Do NOT output anything outside the JSON object."""
             payload = {
                 "contents": [{"parts": [{"text": prompt}]}],
                 "generationConfig": {
-                    "temperature": 0.1,
+                    "temperature": 0.0,
                     "maxOutputTokens": 2048,
                     "responseMimeType": "application/json"
                 }
@@ -129,7 +129,7 @@ Do NOT output anything outside the JSON object."""
                             {"role": "system", "content": "You are a senior clinical document analyst. Output strict JSON only."},
                             {"role": "user", "content": prompt}
                         ],
-                        "temperature": 0.1,
+                        "temperature": 0.0,
                         "max_tokens": 1800,
                         "response_format": {"type": "json_object"}
                     }

@@ -1151,60 +1151,6 @@ def generate_diagnostic_evaluation_pdf(
         story.append(note_tbl)
         story.append(Spacer(1, 10))
 
-    # Annotated Radiology / X-Ray / MRI Visual Localization Images (Red Circle Highlights)
-    annotated_images = annotated_images or []
-    valid_ann_imgs = []
-    for aimg in annotated_images:
-        if not isinstance(aimg, dict):
-            continue
-        raw_b = aimg.get("annotated_bytes")
-        if not raw_b and aimg.get("annotated_b64"):
-            try:
-                raw_b = base64.b64decode(aimg["annotated_b64"])
-            except Exception:
-                raw_b = None
-        if raw_b:
-            valid_ann_imgs.append((aimg, raw_b))
-
-    if valid_ann_imgs:
-        story.append(Paragraph(f"<b>{_clean_pdf_text('Radiology Visual Localization (Red-Circled Problem Areas)', bold=True)}</b>", sec_hdr_style))
-        story.append(Spacer(1, 6))
-        for aimg, img_bytes in valid_ann_imgs:
-            try:
-                pil_ann = PILImage.open(io.BytesIO(img_bytes))
-                if pil_ann.mode != "RGB":
-                    pil_ann = pil_ann.convert("RGB")
-                iw, ih = pil_ann.size
-                max_w_pt, max_h_pt = 460.0, 260.0
-                ratio = min(max_w_pt / max(iw, 1), max_h_pt / max(ih, 1))
-                disp_w, disp_h = iw * ratio, ih * ratio
-                out_img_buf = io.BytesIO()
-                pil_ann.save(out_img_buf, format="JPEG", quality=85, optimize=True)
-                out_img_buf.seek(0)
-                rl_ann = RLImage(out_img_buf, width=disp_w, height=disp_h)
-
-                regs = aimg.get("regions") or []
-                reg_labels = "; ".join(f"#{r.get('index', i+1)} {r.get('label', 'Abnormality')}" for i, r in enumerate(regs))
-                cap_txt = f"<b>{_clean_pdf_text(aimg.get('filename', 'Imaging Scan'), bold=True)}</b>"
-                if reg_labels:
-                    cap_txt += f" - Localized: {_clean_pdf_text(reg_labels)}"
-
-                img_card = Table(
-                    [[rl_ann], [Paragraph(cap_txt, body_style)]],
-                    colWidths=[540]
-                )
-                img_card.setStyle(TableStyle([
-                    ('BACKGROUND', (0,0), (-1,-1), colors.HexColor("#FEF2F2")),
-                    ('BOX', (0,0), (-1,-1), 1.2, ALERT_RED),
-                    ('ALIGN', (0,0), (0,0), 'CENTER'),
-                    ('VALIGN', (0,0), (-1,-1), 'MIDDLE'),
-                    ('PADDING', (0,0), (-1,-1), 6),
-                ]))
-                story.append(KeepTogether(img_card))
-                story.append(Spacer(1, 10))
-            except Exception as img_err:
-                print(f"PDF radiology image embed note: {img_err}")
-
     # Detailed Findings / Parameters Table
     if findings:
         story.append(Paragraph(f"<b>{_clean_pdf_text(L['sec_findings'], bold=True)}</b>", sec_hdr_style))
@@ -1290,6 +1236,77 @@ def generate_diagnostic_evaluation_pdf(
         ('PADDING', (0,0), (-1,-1), 6),
     ]))
     story.append(t_adv)
+
+    # Final Visual Scan Appendix (Large Red-Circled Full + Zoomed Close-Up Images at End of Report)
+    def _decode_pdf_img_bytes(item: dict, b_key: str, b64_key: str):
+        raw_val = item.get(b_key)
+        if not raw_val and item.get(b64_key):
+            try:
+                raw_val = base64.b64decode(item[b64_key])
+            except Exception:
+                raw_val = None
+        return raw_val
+
+    pdf_visual_cards = []
+    for aimg in (annotated_images or []):
+        if not isinstance(aimg, dict):
+            continue
+        has_abn = bool(aimg.get("has_abnormality", True))
+        ann_b = _decode_pdf_img_bytes(aimg, "annotated_bytes", "annotated_b64")
+        zoom_b = _decode_pdf_img_bytes(aimg, "zoomed_bytes", "zoomed_b64")
+        orig_b = _decode_pdf_img_bytes(aimg, "original_bytes", "original_b64")
+        if has_abn and ann_b:
+            pdf_visual_cards.append((aimg, ann_b, "Full Scan — Highlighted Problem Area (Red Circle)", True))
+            if zoom_b:
+                pdf_visual_cards.append((aimg, zoom_b, "Zoomed Injury / Problem Area Close-Up", True))
+        elif orig_b:
+            pdf_visual_cards.append((aimg, orig_b, "Reviewed Scan — Normal (No Focal Abnormality)", False))
+
+    if pdf_visual_cards:
+        story.append(Spacer(1, 14))
+        story.append(Paragraph(
+            f"<b>{_clean_pdf_text(f'Visual Scan Localization & Zoomed Findings ({len(pdf_visual_cards)} Large Images)', bold=True)}</b>",
+            sec_hdr_style
+        ))
+        story.append(Spacer(1, 8))
+        for aimg, img_bytes, view_role, is_abn_card in pdf_visual_cards:
+            try:
+                pil_ann = PILImage.open(io.BytesIO(img_bytes))
+                if pil_ann.mode != "RGB":
+                    pil_ann = pil_ann.convert("RGB")
+                iw, ih = pil_ann.size
+                # Large high-visibility dimensions in downloadable PDF report
+                max_w_pt, max_h_pt = 505.0, 340.0
+                ratio = min(max_w_pt / max(iw, 1), max_h_pt / max(ih, 1))
+                disp_w, disp_h = iw * ratio, ih * ratio
+                out_img_buf = io.BytesIO()
+                pil_ann.save(out_img_buf, format="JPEG", quality=88, optimize=True)
+                out_img_buf.seek(0)
+                rl_ann = RLImage(out_img_buf, width=disp_w, height=disp_h)
+
+                regs = aimg.get("regions") or []
+                reg_labels = "; ".join(f"#{r.get('index', i+1)} {r.get('label', 'Abnormality')}" for i, r in enumerate(regs))
+                cap_txt = f"<b>{_clean_pdf_text(aimg.get('filename', 'Imaging Scan'), bold=True)}</b> — {_clean_pdf_text(view_role)}"
+                if reg_labels and is_abn_card:
+                    cap_txt += f"<br/>{_clean_pdf_text('Localized Finding: ' + reg_labels)}"
+
+                card_bg_hex = "#FEF2F2" if is_abn_card else "#F0FDF4"
+                card_bd_col = ALERT_RED if is_abn_card else SUCCESS_GREEN
+                img_card = Table(
+                    [[rl_ann], [Paragraph(cap_txt, body_style)]],
+                    colWidths=[540]
+                )
+                img_card.setStyle(TableStyle([
+                    ('BACKGROUND', (0,0), (-1,-1), colors.HexColor(card_bg_hex)),
+                    ('BOX', (0,0), (-1,-1), 1.2, card_bd_col),
+                    ('ALIGN', (0,0), (0,0), 'CENTER'),
+                    ('VALIGN', (0,0), (-1,-1), 'MIDDLE'),
+                    ('PADDING', (0,0), (-1,-1), 7),
+                ]))
+                story.append(KeepTogether(img_card))
+                story.append(Spacer(1, 10))
+            except Exception as img_err:
+                print(f"PDF radiology image embed note: {img_err}")
 
     curr_id = doc_id_str
     class DiagCanvas(NumberedCanvas):

@@ -15,10 +15,29 @@ Matches the clinical reference mockup in Image 3 with:
     6. Detailed Parameter Breakdown (Collapsible: full clean HTML table)
 - Bottom action buttons
 """
+import base64
 import re
 from datetime import datetime
 import streamlit as st
 from ai.utils.report_generator import generate_diagnostic_evaluation_pdf
+
+
+@st.dialog("Visual Scan Inspection & Download", width="large")
+def show_radiology_image_popup(img_bytes: bytes, title: str, subtitle: str, download_name: str):
+    """Popup modal displaying high-resolution scan image (Red-Circled / Zoomed) with direct image download."""
+    st.markdown(f"### {title}")
+    if subtitle:
+        st.caption(subtitle)
+    st.image(img_bytes, use_container_width=True)
+    st.download_button(
+        label="Download Highlighted Scan Image (JPG)",
+        data=img_bytes,
+        file_name=download_name,
+        mime="image/jpeg",
+        type="primary",
+        use_container_width=True,
+        key=f"btn_popup_img_dl_{re.sub(r'[^a-zA-Z0-9_]', '_', download_name)}"
+    )
 
 
 def render_html(html_str: str):
@@ -279,7 +298,8 @@ def render_diagnostic_evaluation_view(
     lang_code: str = "en",
     patient_note_en: str = "",
     patient_note_raw: str = "",
-    annotated_images: list = None
+    annotated_images: list = None,
+    clinical_references: list = None
 ):
     """
     Renders the complete clinical evaluation screen matching the user's reference mockup in Image 3.
@@ -601,23 +621,6 @@ def render_diagnostic_evaluation_view(
             {raw_snippet}
         </div>
         """)
-
-    # Red-Circled Radiology / X-Ray / MRI Visual Abnormality Localization Card
-    ann_list = [a for a in (annotated_images or []) if isinstance(a, dict) and a.get("annotated_bytes")]
-    if ann_list:
-        render_html(f"""
-        <div style="background: rgba(239, 68, 68, 0.06); border: 1.5px solid rgba(239, 68, 68, 0.35); border-left: 4px solid #EF4444; border-radius: 12px; padding: 12px 16px; margin: 0 0 14px 0;">
-            <div style="font-size: 0.92rem; font-weight: 800; color: {'#F87171' if is_dark else '#DC2626'};">Radiology Visual Localization — Highlighted Problem Regions (Red Circle)</div>
-            <div style="font-size: 0.78rem; color: {text_secondary}; margin-top: 2px;">Detected focal findings circled in red below and embedded in your downloadable PDF report.</div>
-        </div>
-        """)
-        ann_cols = st.columns(min(len(ann_list), 2), gap="medium")
-        for idx_a, a_item in enumerate(ann_list):
-            with ann_cols[idx_a % 2]:
-                regs = a_item.get("regions") or []
-                cap_parts = [f"#{r.get('index', i+1)}: {r.get('label', 'Finding')}" for i, r in enumerate(regs)]
-                cap_str = f"{a_item.get('filename', 'Imaging Scan')} — " + ("; ".join(cap_parts) if cap_parts else "Highlighted Region")
-                st.image(a_item["annotated_bytes"], caption=cap_str, use_container_width=True)
 
     # =========================================================================
     # 4. PARSE SECTIONS 1 TO 5
@@ -1175,6 +1178,127 @@ def render_diagnostic_evaluation_view(
     """)
 
     # =========================================================================
+    # 6B. COLLAPSIBLE VISUAL SCAN & ZOOMED INJURY IMAGES DROPDOWN
+    # =========================================================================
+    def _decode_img_bytes(item: dict, bytes_key: str, b64_key: str) -> bytes | None:
+        raw = item.get(bytes_key)
+        if raw:
+            return raw
+        b64_val = item.get(b64_key)
+        if b64_val:
+            try:
+                return base64.b64decode(b64_val)
+            except Exception:
+                return None
+        return None
+
+    gallery_items = []
+    for a_item in (annotated_images or []):
+        if not isinstance(a_item, dict):
+            continue
+        fname = a_item.get("filename", "Imaging Scan")
+        regs = a_item.get("regions") or []
+        reg_summary = "; ".join(f"#{r.get('index', i+1)} {r.get('label', 'Finding')}" for i, r in enumerate(regs))
+        has_abn = bool(a_item.get("has_abnormality", True))
+        ann_b = _decode_img_bytes(a_item, "annotated_bytes", "annotated_b64")
+        zoom_b = _decode_img_bytes(a_item, "zoomed_bytes", "zoomed_b64")
+        orig_b = _decode_img_bytes(a_item, "original_bytes", "original_b64")
+
+        if has_abn and ann_b:
+            gallery_items.append({
+                "bytes": ann_b,
+                "title": f"{fname} — Red-Circled Full Scan",
+                "short_label": f"Full Scan (Red Circle)\n{fname}",
+                "subtitle": f"Localized Finding: {reg_summary}" if reg_summary else "Problem area marked in red circle.",
+                "dl_name": f"red_circled_{re.sub(r'[^a-zA-Z0-9_.-]', '_', fname)}.jpg",
+                "is_abnormal": True,
+            })
+            if zoom_b:
+                gallery_items.append({
+                    "bytes": zoom_b,
+                    "title": f"{fname} — Zoomed Problem Region",
+                    "short_label": f"Zoomed Close-Up\n{fname}",
+                    "subtitle": f"Close-up zoom of localized issue: {reg_summary}" if reg_summary else "Zoomed close-up of marked problem area.",
+                    "dl_name": f"zoomed_{re.sub(r'[^a-zA-Z0-9_.-]', '_', fname)}.jpg",
+                    "is_abnormal": True,
+                })
+        elif orig_b:
+            gallery_items.append({
+                "bytes": orig_b,
+                "title": f"{fname} — Reviewed Scan (Normal)",
+                "short_label": f"Normal Scan (No Red Circle)\n{fname}",
+                "subtitle": "No focal abnormality detected in visual screening.",
+                "dl_name": f"reviewed_{re.sub(r'[^a-zA-Z0-9_.-]', '_', fname)}.jpg",
+                "is_abnormal": False,
+            })
+
+    if gallery_items:
+        exp_label = f"Visual Scan Localization & Highlighted Images ({len(gallery_items)} Image{'s' if len(gallery_items) != 1 else ''})"
+        with st.expander(exp_label, expanded=False, icon=":material/center_focus_strong:"):
+            st.caption("Small previews are shown below. Click 'Open Large / Download' under any image to inspect it full-size in a popup and download it.")
+            cols_per_row = min(4, max(2, len(gallery_items)))
+            for row_start in range(0, len(gallery_items), cols_per_row):
+                g_cols = st.columns(cols_per_row, gap="small")
+                for col_i, g_item in enumerate(gallery_items[row_start:row_start + cols_per_row]):
+                    abs_idx = row_start + col_i
+                    with g_cols[col_i]:
+                        st.image(g_item["bytes"], caption=g_item["short_label"], width=210)
+                        if st.button(
+                            "View Large / Download",
+                            key=f"btn_p2_open_img_popup_{abs_idx}",
+                            use_container_width=True
+                        ):
+                            show_radiology_image_popup(
+                                img_bytes=g_item["bytes"],
+                                title=g_item["title"],
+                                subtitle=g_item["subtitle"],
+                                download_name=g_item["dl_name"],
+                            )
+
+    # =========================================================================
+    # 6C. VERIFIED BIOMEDICAL REFERENCES (NIH MedlinePlus & BioPortal SNOMED/LOINC)
+    # =========================================================================
+    valid_refs = [r for r in (clinical_references or []) if isinstance(r, dict) and (r.get("summary") or r.get("title"))]
+    if valid_refs:
+        import html as _html
+        ref_cards_html = ""
+        for r in valid_refs[:4]:
+            r_title = _html.escape(str(r.get("title") or r.get("term") or "Clinical Reference"))
+            r_src = _html.escape(str(r.get("source") or "NIH MedlinePlus"))
+            r_code = _html.escape(str(r.get("ontology_code") or ""))
+            r_sum = _html.escape(str(r.get("summary") or ""))
+            r_url = str(r.get("url") or "")
+            code_badge = f"<span style='font-size: 0.70rem; background: rgba(37, 99, 235, 0.12); color: #2563EB; padding: 2px 7px; border-radius: 99px; font-weight: 700;'>{r_code}</span>" if r_code else ""
+            link_tag = f" <a href='{_html.escape(r_url)}' target='_blank' style='font-size: 0.74rem; color: #2563EB; font-weight: 700; text-decoration: none;'>Read Reference -></a>" if r_url.startswith("http") else ""
+            ref_cards_html += (
+                f"<div style='padding: 8px 10px; border-radius: 8px; background: {card_bg}; border: 1px solid {card_border}; margin-bottom: 6px;'>"
+                f"<div style='display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px;'>"
+                f"<b style='font-size: 0.84rem; color: {text_primary};'>{r_title}</b>"
+                f"<div style='display: inline-flex; align-items: center; gap: 6px;'>{code_badge}<span style='font-size: 0.70rem; color: #059669; font-weight: 700;'>{r_src}</span></div>"
+                f"</div>"
+                f"<div style='font-size: 0.78rem; color: {text_secondary}; margin-top: 3px; line-height: 1.45;'>{r_sum}{link_tag}</div>"
+                f"</div>"
+            )
+        render_html(f"""
+        <details class="mm-accordion" style="background: {card_bg}; border: 1px solid {card_border}; border-radius: 14px; margin: 10px 0 12px 0; box-shadow: {card_shadow}; overflow: hidden;">
+            <summary style="padding: 15px 20px; display: flex; align-items: center; justify-content: space-between; cursor: pointer;">
+                <div style="display: flex; align-items: center; gap: 12px;">
+                    <div style="width: 34px; height: 34px; border-radius: 9px; background: rgba(16, 185, 129, 0.12); color: #10B981; display: flex; align-items: center; justify-content: center;">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+                    </div>
+                    <h3 style="font-size: 1.05rem; font-weight: 800; color: {text_primary}; margin: 0;">Verified Medical References (NIH MedlinePlus &amp; BioPortal)</h3>
+                </div>
+                <div class="mm-chevron-icon" style="color: #2563EB; display: flex; align-items: center;">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                </div>
+            </summary>
+            <div style="padding: 6px 20px 16px 20px; border-top: 1px solid {inner_divider};">
+                {ref_cards_html}
+            </div>
+        </details>
+        """)
+
+    # =========================================================================
     # 7. CLINICAL ADVISORY BANNER
     # =========================================================================
     advisory_bg = "rgba(234, 88, 12, 0.10)" if is_dark else "rgba(234, 88, 12, 0.06)"
@@ -1237,6 +1361,12 @@ def render_diagnostic_evaluation_view(
             st.session_state["p2_step"] = 1
             st.session_state["p2_cached_doc_key"] = None
             st.session_state["p2_cached_doc_text"] = ""
+            st.session_state["p2_per_file_ocr_cache"] = {}
+            st.session_state["p2_uploaded_files_data"] = []
+            st.session_state["p2_ocr_ready"] = False
+            st.session_state["p2_staged_files_sig"] = ""
+            st.session_state["p2_user_note_raw"] = ""
+            st.session_state["p2_user_note_en"] = ""
             st.session_state["p2_deep_ai_chat"] = []
             st.session_state["p2_doc_text_stream"] = ""
             st.session_state["p2_doc_name"] = "Medical Document"

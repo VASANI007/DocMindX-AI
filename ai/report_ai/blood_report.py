@@ -84,7 +84,7 @@ Return strictly a valid JSON object matching this schema:
         if gemini_pool.get_active_keys():
             payload = {
                 "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {"temperature": 0.1, "maxOutputTokens": 2048, "responseMimeType": "application/json"}
+                "generationConfig": {"temperature": 0.0, "maxOutputTokens": 2048, "responseMimeType": "application/json"}
             }
             res_data, _, _ = gemini_pool.execute_with_failover(
                 payload=payload,
@@ -131,7 +131,7 @@ Return strictly a valid JSON object matching this schema:
                             {"role": "system", "content": "You are a clinical diagnostic pathologist. Return JSON only."},
                             {"role": "user", "content": prompt}
                         ],
-                        "temperature": 0.1,
+                        "temperature": 0.0,
                         "max_tokens": 1600,
                         "response_format": {"type": "json_object"}
                     }

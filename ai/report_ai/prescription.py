@@ -8,13 +8,22 @@ import sys
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
 from api.openfda import search_drug_openfda
+try:
+    from api.dailymed import get_dailymed_medicine_summary
+except Exception:
+    get_dailymed_medicine_summary = None
 from ai.report_ai.medical_verifier import verify_medical_document
+try:
+    from ai.utils.clinical_safety_rules import ClinicalSafetyRulesEngine
+    _rx_safety_engine = ClinicalSafetyRulesEngine()
+except Exception:
+    _rx_safety_engine = None
 
 class PrescriptionAnalyzer:
     def __init__(self):
         pass
 
-    def parse_prescription_text(self, text: str) -> dict:
+    def parse_prescription_text(self, text: str, age_group: str = "") -> dict:
         """
         Parses prescription text line-by-line looking for medication lines, dosage frequencies, and advice.
         """
@@ -124,19 +133,38 @@ class PrescriptionAnalyzer:
             clean_name = re.sub(r'[*_~`#]', '', clean_name).strip()
 
             if len(clean_name) >= 2 and is_med:
-                # Query OpenFDA with clean brand name or generic active formulation
+                # Query OpenFDA first, then DailyMed NIH fallback for pharmaceutical verification
                 drug_query = clean_name
+                verification_source = "OpenFDA"
                 drug_info = search_drug_openfda(drug_query)
                 if (not drug_info or drug_info.get("status") == "NO_RELEVANT_RESULT") and generic_formulation:
-                    # Try querying first active salt in formulation
                     first_salt = generic_formulation.split("/")[0].strip().split("+")[0].strip()
                     if len(first_salt) >= 3:
                         alt_info = search_drug_openfda(first_salt)
                         if alt_info and alt_info.get("status") == "SUCCESS":
                             drug_info = alt_info
 
-                # Ensure drug_info has clean, patient-friendly information
+                if (not drug_info or drug_info.get("status") == "NO_RELEVANT_RESULT") and get_dailymed_medicine_summary:
+                    try:
+                        dm_res = get_dailymed_medicine_summary(drug_query)
+                        if not dm_res and generic_formulation:
+                            first_salt = generic_formulation.split("/")[0].strip().split("+")[0].strip()
+                            if len(first_salt) >= 3:
+                                dm_res = get_dailymed_medicine_summary(first_salt)
+                        if dm_res:
+                            verification_source = "DailyMed NIH"
+                            drug_info = {
+                                "status": "SUCCESS",
+                                "medicine_name": dm_res.get("title") or clean_name,
+                                "generic_name": dm_res.get("generic_name") or generic_formulation or clean_name,
+                                "purpose": inline_purpose or dm_res.get("indications") or "Prescribed for targeted clinical therapy",
+                                "warnings": dm_res.get("warnings") or "Take strictly as directed by the prescribing physician.",
+                            }
+                    except Exception:
+                        pass
+
                 if not drug_info or drug_info.get("status") == "NO_RELEVANT_RESULT":
+                    verification_source = "Reference Only (Offline/Unverified)"
                     drug_info = {
                         "medicine_name": clean_name,
                         "generic_name": generic_formulation or clean_name,
@@ -158,13 +186,55 @@ class PrescriptionAnalyzer:
                     "frequency": frequency,
                     "timing": timing,
                     "purpose": inline_purpose or drug_info.get("purpose", "Prescribed for therapy"),
+                    "verification_source": verification_source,
                     "info": drug_info
                 })
             elif not is_med and len(cleaned_line) > 5:
                 instructions.append(cleaned_line)
 
+        # Pairwise Drug-Drug Interaction (DDI) & Age Safety Screening across prescribed regimen
+        safety_warnings = []
+        if _rx_safety_engine and medicines:
+            med_labels = [f"{m.get('extracted_name', '')} {m.get('generic_name', '')}".strip() for m in medicines]
+            for idx_m, m_item in enumerate(medicines):
+                curr_label = med_labels[idx_m]
+                other_labels = [lbl for j, lbl in enumerate(med_labels) if j != idx_m]
+                ddi_reasons = []
+                if other_labels and hasattr(_rx_safety_engine, "evaluate_drug_drug_interactions"):
+                    try:
+                        ddi_res = _rx_safety_engine.evaluate_drug_drug_interactions(other_labels, [curr_label])
+                        for it in (ddi_res.get("interactions") or []):
+                            pair_txt = it.get("drug_pair", "")
+                            risk_txt = it.get("interaction_risk", "")
+                            lvl_txt = it.get("risk_level", "Warning")
+                            msg = f"[{lvl_txt}] {pair_txt}: {risk_txt}".strip(": ")
+                            if msg and msg not in ddi_reasons:
+                                ddi_reasons.append(msg)
+                            if msg and msg not in safety_warnings:
+                                safety_warnings.append(msg)
+                    except Exception:
+                        pass
+                if age_group and hasattr(_rx_safety_engine, "evaluate_special_populations"):
+                    try:
+                        age_res = _rx_safety_engine.evaluate_special_populations([age_group], [curr_label])
+                        if curr_label in (age_res.get("blocked_medications") or []):
+                            for al in (age_res.get("alerts") or []):
+                                g_txt = al.get("guidance", "")
+                                if g_txt and g_txt not in ddi_reasons:
+                                    ddi_reasons.append(g_txt)
+                                if g_txt and g_txt not in safety_warnings:
+                                    safety_warnings.append(g_txt)
+                    except Exception:
+                        pass
+                if ddi_reasons:
+                    m_item["ddi_alerts"] = ddi_reasons
+                    existing_w = str(m_item.get("info", {}).get("warnings", "") or "")
+                    alert_prefix = "INTERACTION CAUTION: " + " | ".join(ddi_reasons)
+                    m_item["info"]["warnings"] = f"{alert_prefix}. {existing_w}".strip()
+
         return {
             "total_medicines_identified": len(medicines),
             "medicines": medicines,
-            "general_doctor_instructions": instructions if medicines else []
+            "general_doctor_instructions": instructions if medicines else [],
+            "safety_warnings": safety_warnings,
         }

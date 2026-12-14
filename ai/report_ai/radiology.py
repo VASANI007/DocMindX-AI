@@ -77,7 +77,7 @@ RADIOLOGY_PATTERNS = [
     },
     # Spine & Orthopedics
     {
-        "pattern": r"\b(fracture|cortical break|displaced fracture|undisplaced fracture|callus formation)\b",
+        "pattern": r"\b(fracture|cortical break|displaced fracture|undisplaced fracture|callus formation|hairline crack)\b",
         "modality": "X-Ray / CT",
         "finding": "Bone Fracture / Cortical Disruption",
         "finding_hi": "हड्डी में फ्रैक्चर / दरार",
@@ -85,6 +85,26 @@ RADIOLOGY_PATTERNS = [
         "severity": "High",
         "explanation": "Disruption or crack in the structural continuity of the bone cortex.",
         "recommendation": "Orthopedic consultation for immobilization (cast/splint) and pain management."
+    },
+    {
+        "pattern": r"\b(dislocat\w*|subluxat\w*|avulsion|ligament\s+tear|tendon\s+tear)\b",
+        "modality": "X-Ray / MRI",
+        "finding": "Joint Dislocation / Ligamentous Trauma",
+        "finding_hi": "जोड़ खिसकना / लिगामेंट चोट",
+        "finding_gu": "સાંધા ખસી જવું / લિગામેન્ટ ઈજા",
+        "severity": "High",
+        "explanation": "Abnormal joint alignment or soft-tissue ligament disruption requiring urgent orthopedic evaluation.",
+        "recommendation": "Urgent orthopedic physical assessment and immobilization; avoid forceful joint movement."
+    },
+    {
+        "pattern": r"\b(soft\s+tissue\s+swelling|swollen|joint\s+effusion|hemarthrosis|movements?\s*stopped|unable\s+to\s+move|weight\s+fell)\b",
+        "modality": "Clinical Trauma + Imaging",
+        "finding": "Acute Post-Trauma Swelling / Restricted Mobility",
+        "finding_hi": "चोट के बाद सूजन व हिलने-डुलने में रुकावट",
+        "finding_gu": "ઈજા પછી સોજો અને હલનચલન બંધ થવું",
+        "severity": "Moderate",
+        "explanation": "Acute swelling and loss of motion following mechanical impact or fall strongly warrant orthopedic clinical correlation alongside X-ray review (to rule out occult/hairline fracture or soft-tissue injury).",
+        "recommendation": "Immobilize the limb, apply protected rest/elevation, and obtain urgent in-person orthopedic assessment."
     },
     {
         "pattern": r"\b(disc herniation|disc bulge|disc extrusion|thecal sac compression|nerve root compression)\b",
@@ -208,7 +228,7 @@ Return strictly a valid JSON object matching this schema:
         if gemini_pool.get_active_keys():
             payload = {
                 "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {"temperature": 0.1, "maxOutputTokens": 2048, "responseMimeType": "application/json"}
+                "generationConfig": {"temperature": 0.0, "maxOutputTokens": 2048, "responseMimeType": "application/json"}
             }
             res_data, _, _ = gemini_pool.execute_with_failover(
                 payload=payload,
@@ -252,7 +272,7 @@ Return strictly a valid JSON object matching this schema:
                             {"role": "system", "content": "You are a clinical radiologist AI. Return JSON only."},
                             {"role": "user", "content": prompt}
                         ],
-                        "temperature": 0.1,
+                        "temperature": 0.0,
                         "max_tokens": 1600,
                         "response_format": {"type": "json_object"}
                     }
@@ -287,7 +307,7 @@ Return strictly a valid JSON object matching this schema:
         text_lower = raw_text.lower()
         findings = []
         highest_severity = "Normal"
-        sev_rank = {"Normal": 0, "Low": 1, "Medium": 2, "High": 3, "Emergency": 4}
+        sev_rank = {"Normal": 0, "Low": 1, "Medium": 2, "Moderate": 2, "High": 3, "Emergency": 4}
 
 
         for item in RADIOLOGY_PATTERNS:
@@ -355,18 +375,30 @@ Return strictly a valid JSON object matching this schema:
         except Exception as exc:
             return {"has_abnormality": False, "regions": [], "annotated_bytes": None, "filename": filename, "note": str(exc)}
 
+        orig_buf = io.BytesIO()
+        orig_img.save(orig_buf, format="JPEG", quality=88, optimize=True)
+        orig_bytes = orig_buf.getvalue()
+
+        fname_low = str(filename or "").lower()
+        rep_low = str(report_text or "").lower()
+        looks_like_scan_by_meta = any(
+            k in fname_low or k in rep_low
+            for k in ("xray", "x-ray", "mri", "ct", "usg", "ultrasound", "radiograph", "radiology", "scan", "fracture", "bone")
+        )
+
         if not gemini_pool.get_active_keys():
             return {
+                "is_imaging_scan": bool(looks_like_scan_by_meta),
                 "has_abnormality": False,
                 "regions": [],
                 "annotated_bytes": None,
+                "zoomed_bytes": None,
+                "original_bytes": orig_bytes if looks_like_scan_by_meta else None,
                 "filename": filename,
                 "note": "Focal visual red-circle localization requires active Vision AI connection."
             }
 
-        opt_buf = io.BytesIO()
-        orig_img.save(opt_buf, format="JPEG", quality=88, optimize=True)
-        b64_img = base64.b64encode(opt_buf.getvalue()).decode("utf-8")
+        b64_img = base64.b64encode(orig_bytes).decode("utf-8")
 
         ctx_block = f"\nPATIENT CLINICAL CONTEXT (English): {patient_note_en}" if patient_note_en else ""
         ocr_block = f"\nRADIOLOGY TEXT / IMPRESSION:\n{report_text[:2500]}" if report_text else ""
@@ -400,7 +432,7 @@ Return strictly a valid JSON object matching this schema:
                     {"inline_data": {"mime_type": "image/jpeg", "data": b64_img}}
                 ]
             }],
-            "generationConfig": {"temperature": 0.05, "maxOutputTokens": 1024, "responseMimeType": "application/json"}
+            "generationConfig": {"temperature": 0.0, "maxOutputTokens": 1024, "responseMimeType": "application/json"}
         }
 
         parsed = None
@@ -420,11 +452,15 @@ Return strictly a valid JSON object matching this schema:
         except Exception as exc:
             print(f"Radiology localization notice: {exc}")
 
-        if not parsed or not parsed.get("is_imaging_scan", True) or not parsed.get("has_abnormality"):
+        is_scan = bool(parsed.get("is_imaging_scan", looks_like_scan_by_meta)) if parsed else bool(looks_like_scan_by_meta)
+        if not parsed or not is_scan or not parsed.get("has_abnormality"):
             return {
+                "is_imaging_scan": is_scan,
                 "has_abnormality": False,
                 "regions": [],
                 "annotated_bytes": None,
+                "zoomed_bytes": None,
+                "original_bytes": orig_bytes if is_scan else None,
                 "filename": filename
             }
 
@@ -434,6 +470,7 @@ Return strictly a valid JSON object matching this schema:
         draw = ImageDraw.Draw(annotated)
         stroke_w = max(4, int(min(w, h) * 0.009))
         valid_regions = []
+        pixel_boxes = []
 
         for idx, reg in enumerate(raw_regions, start=1):
             box = reg.get("box_2d") or reg.get("bbox")
@@ -475,6 +512,7 @@ Return strictly a valid JSON object matching this schema:
             draw.rectangle([tb[0] - 4, tb[1] - 2, tb[2] + 4, tb[3] + 2], fill=(220, 38, 38))
             draw.text((tx, ty), badge_txt, fill=(255, 255, 255), font=font_obj)
 
+            pixel_boxes.append((x1, y1, x2, y2, rx1, ry1, rx2, ry2, badge_txt))
             valid_regions.append({
                 "index": idx,
                 "label": lbl,
@@ -484,14 +522,75 @@ Return strictly a valid JSON object matching this schema:
             })
 
         if not valid_regions:
-            return {"has_abnormality": False, "regions": [], "annotated_bytes": None, "filename": filename}
+            return {
+                "is_imaging_scan": True,
+                "has_abnormality": False,
+                "regions": [],
+                "annotated_bytes": None,
+                "zoomed_bytes": None,
+                "original_bytes": orig_bytes,
+                "filename": filename
+            }
+
+        # Build high-resolution Zoomed Problem-Region Close-Up around union/primary focal area
+        zoomed_bytes = None
+        try:
+            ux1 = min(pb[4] for pb in pixel_boxes)
+            uy1 = min(pb[5] for pb in pixel_boxes)
+            ux2 = max(pb[6] for pb in pixel_boxes)
+            uy2 = max(pb[7] for pb in pixel_boxes)
+            bw = max(ux2 - ux1, w * 0.22)
+            bh = max(uy2 - uy1, h * 0.22)
+            ucx = (ux1 + ux2) / 2.0
+            ucy = (uy1 + uy2) / 2.0
+            pad_w = bw * 0.35
+            pad_h = bh * 0.35
+            crop_x1 = max(0, int(ucx - bw / 2.0 - pad_w))
+            crop_y1 = max(0, int(ucy - bh / 2.0 - pad_h))
+            crop_x2 = min(w, int(ucx + bw / 2.0 + pad_w))
+            crop_y2 = min(h, int(ucy + bh / 2.0 + pad_h))
+            if (crop_x2 - crop_x1) >= 24 and (crop_y2 - crop_y1) >= 24:
+                zoom_crop = orig_img.crop((crop_x1, crop_y1, crop_x2, crop_y2))
+                zw, zh = zoom_crop.size
+                target_min = 680.0
+                scale = max(1.0, min(4.0, target_min / float(max(min(zw, zh), 1))))
+                new_zw = min(1400, int(zw * scale))
+                new_zh = min(1400, int(zh * scale))
+                if new_zw != zw or new_zh != zh:
+                    zoom_crop = zoom_crop.resize((new_zw, new_zh), Image.Resampling.LANCZOS)
+                sx = new_zw / float(zw)
+                sy = new_zh / float(zh)
+                zdraw = ImageDraw.Draw(zoom_crop)
+                z_stroke = max(4, int(min(new_zw, new_zh) * 0.011))
+                for pb in pixel_boxes:
+                    zrx1 = max(z_stroke, (pb[4] - crop_x1) * sx)
+                    zry1 = max(z_stroke, (pb[5] - crop_y1) * sy)
+                    zrx2 = min(new_zw - z_stroke, (pb[6] - crop_x1) * sx)
+                    zry2 = min(new_zh - z_stroke, (pb[7] - crop_y1) * sy)
+                    if zrx2 > zrx1 and zry2 > zry1:
+                        zdraw.ellipse([zrx1 - 2, zry1 - 2, zrx2 + 2, zry2 + 2], outline=(127, 29, 29), width=z_stroke + 2)
+                        zdraw.ellipse([zrx1, zry1, zrx2, zry2], outline=(239, 68, 68), width=z_stroke)
+                        zfont = ImageFont.load_default()
+                        ztx = int(zrx1)
+                        zty = int(max(4, zry1 - 20))
+                        ztb = zdraw.textbbox((ztx, zty), pb[8], font=zfont)
+                        zdraw.rectangle([ztb[0] - 4, ztb[1] - 2, ztb[2] + 4, ztb[3] + 2], fill=(220, 38, 38))
+                        zdraw.text((ztx, zty), pb[8], fill=(255, 255, 255), font=zfont)
+                zbuf = io.BytesIO()
+                zoom_crop.save(zbuf, format="JPEG", quality=90, optimize=True)
+                zoomed_bytes = zbuf.getvalue()
+        except Exception as z_err:
+            print(f"Zoomed radiology crop note: {z_err}")
 
         out_buf = io.BytesIO()
         annotated.save(out_buf, format="JPEG", quality=88, optimize=True)
         return {
+            "is_imaging_scan": True,
             "has_abnormality": True,
             "regions": valid_regions,
             "annotated_bytes": out_buf.getvalue(),
+            "zoomed_bytes": zoomed_bytes,
+            "original_bytes": None,
             "filename": filename
         }
 

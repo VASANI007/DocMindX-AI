@@ -50,29 +50,39 @@ import services.auth_service as auth_svc
 import services.email_service as email_service
 from ai.chatbot.chatbot import (ask_DocMindX_ai, detect_redirect_action,
                                 generate_dynamic_patient_questions)
-from ai.chatbot.deep_explainer import (
-    answer_assessment_question, generate_deep_explanation,
-    generate_medical_report_comprehensive_breakdown)
+import importlib
+import ai.chatbot.deep_explainer as _de_mod
+if not hasattr(_de_mod, "fetch_verified_clinical_references"):
+    _de_mod = importlib.reload(_de_mod)
+answer_assessment_question = _de_mod.answer_assessment_question
+generate_deep_explanation = _de_mod.generate_deep_explanation
+generate_medical_report_comprehensive_breakdown = _de_mod.generate_medical_report_comprehensive_breakdown
+fetch_verified_clinical_references = _de_mod.fetch_verified_clinical_references
 from ai.chatbot.rag import generate_health_summary_ai
 from ai.disease_prediction.canonical_concepts import canonical_normalizer
-from ai.disease_prediction.multilingual_symptom_extractor import (
-    symptom_extractor,
-    translate_clinical_note_to_english,
-)
+import ai.disease_prediction.multilingual_symptom_extractor as _mse_mod
+if not hasattr(_mse_mod, "translate_clinical_note_to_english"):
+    _mse_mod = importlib.reload(_mse_mod)
+symptom_extractor = _mse_mod.symptom_extractor
+translate_clinical_note_to_english = _mse_mod.translate_clinical_note_to_english
 from ai.disease_prediction.predict import SymptomTriageEngine
 from ai.medicine_ai.medicine_details import get_medicine_details
 from ai.ocr.text_extractor import extract_text_from_file
 from ai.report_ai.blood_report import LabReportAnalyzer
 from ai.report_ai.prescription import PrescriptionAnalyzer
-from ai.report_ai.radiology import RadiologyReportAnalyzer
+import ai.report_ai.radiology as _rad_mod
+if not hasattr(_rad_mod.RadiologyReportAnalyzer, "annotate_radiology_image"):
+    _rad_mod = importlib.reload(_rad_mod)
+RadiologyReportAnalyzer = _rad_mod.RadiologyReportAnalyzer
 from ai.report_ai.general_clinical_report import GeneralClinicalDocumentAnalyzer, general_clinical_analyzer
 from ai.report_ai.medical_verifier import verify_medical_document
 from ai.utils.care_recommendations import (
     get_dynamic_clinical_recommendations, get_medicine_gallery,
     get_youtube_search_url, localize_care_recommendations,
     contains_indic_script)
-from ai.utils.report_generator import (generate_pdf_report,
-                                       generate_scan_record_pdf)
+import ai.utils.report_generator as _rg_mod
+generate_pdf_report = _rg_mod.generate_pdf_report
+generate_scan_record_pdf = _rg_mod.generate_scan_record_pdf
 from ai.utils.seasonal_context import (INDIAN_STATES,
                                        get_seasonal_health_context)
 from ai.voice.speech_to_text import transcribe_audio
@@ -5602,7 +5612,9 @@ if st.session_state["active_panel"] == "Health Assessment":
                     ranked_conds_temp = triage_res.get("ranked_conditions", [])
                     if ranked_conds_temp:
                         care_plan["top_condition"] = ranked_conds_temp[0].get("name")
+                import copy
                 st.session_state["care_recommendations"] = care_plan
+                st.session_state["care_recommendations_by_lang"] = {lang_code: copy.deepcopy(care_plan)} if care_plan else {}
                 st.session_state["assessment_completed"] = True
                 status.update(label="Clinical Assessment & Triage Complete", state="complete", expanded=False)
                 st.rerun()
@@ -5632,10 +5644,20 @@ if st.session_state["active_panel"] == "Health Assessment":
                 needs_loc = True
 
         if needs_loc:
-            # Language changed on existing assessment: localize text while locking medicines & yoga
-            care_res = localize_care_recommendations(care_res, lang_code)
-            if care_res and isinstance(care_res, dict):
-                care_res["top_condition"] = top_disease_name
+            import copy
+            lang_cache_map = st.session_state.get("care_recommendations_by_lang")
+            if not isinstance(lang_cache_map, dict):
+                lang_cache_map = {}
+            if lang_code in lang_cache_map and isinstance(lang_cache_map[lang_code], dict):
+                care_res = copy.deepcopy(lang_cache_map[lang_code])
+            else:
+                # Language changed on existing assessment: localize a deep copy while locking core assessment
+                base_care = copy.deepcopy(care_res)
+                care_res = localize_care_recommendations(base_care, lang_code)
+                if care_res and isinstance(care_res, dict):
+                    care_res["top_condition"] = top_disease_name
+                    lang_cache_map[lang_code] = copy.deepcopy(care_res)
+                    st.session_state["care_recommendations_by_lang"] = lang_cache_map
             st.session_state["care_recommendations"] = care_res
         elif not care_res:
             # Defensive fallback only if pipeline run omitted care recommendations
@@ -7808,6 +7830,8 @@ elif st.session_state["active_panel"] == "Medical Report":
         st.session_state["p2_cached_doc_text"] = ""
         st.session_state["p2_per_file_ocr_cache"] = {}
         st.session_state["p2_uploaded_files_data"] = []
+        st.session_state["p2_ocr_ready"] = False
+        st.session_state["p2_staged_files_sig"] = ""
         st.session_state["p2_user_note_raw"] = ""
         st.session_state["p2_user_note_en"] = ""
         st.session_state["p2_deep_ai_chat"] = []
@@ -8070,8 +8094,17 @@ elif st.session_state["active_panel"] == "Medical Report":
                     help="Supports multiple PDF, PNG, JPG, JPEG files (Max 200MB each)"
                 )
 
+                cur_staged_sig = "|".join(f"{f.name}:{f.size}" for f in (uploaded_docs or []))
+                if cur_staged_sig != st.session_state.get("p2_staged_files_sig", ""):
+                    st.session_state["p2_staged_files_sig"] = cur_staged_sig
+                    st.session_state["p2_ocr_ready"] = False
+                    st.session_state["p2_uploaded_files_data"] = []
+                    st.session_state["p2_cached_doc_text"] = ""
+
                 if uploaded_docs and st.session_state.get("p2_step", 1) == 1:
                     st.session_state["p2_step"] = 2
+                elif not uploaded_docs and st.session_state.get("p2_step", 1) == 2:
+                    st.session_state["p2_ocr_ready"] = False
 
                 d_col1, d_col2 = st.columns(2)
                 with d_col1:
@@ -8082,7 +8115,7 @@ elif st.session_state["active_panel"] == "Medical Report":
                 user_clinical_note = st.text_area(
                     T.get("label_report_clinical_note", "Optional Clinical Context / Pain Area / Doctor Remarks (Any Language)"),
                     value=st.session_state.get("p2_user_note_raw", ""),
-                    placeholder="Optional: e.g. Right side chest pain for 3 days, or Hindi/Gujarati me likhein (doctor ne kya kaha, kaha dard hai)...",
+                    placeholder="Optional: e.g. Right leg pain / possible bone crack, or Hindi/Gujarati me likhein (doctor ne kya kaha, kaha dard hai)...",
                     key=f"p2_user_note_input_{st.session_state.get('p2_uploader_version', 0)}",
                     height=82,
                     help="Any language input is automatically translated to clinical English before analysis and included in the medical report."
@@ -8090,10 +8123,16 @@ elif st.session_state["active_panel"] == "Medical Report":
                 st.session_state["p2_user_note_raw"] = user_clinical_note
 
                 st.markdown("<div style='height: 6px;'></div>", unsafe_allow_html=True)
-                analyze_doc_btn = st.button(T.get("btn_analyze_doc", "Analyze Medical Document"), type="primary", use_container_width=True)
+                analyze_doc_btn = st.button(T.get("btn_analyze_doc", "Analyze the Report"), type="primary", use_container_width=True)
 
+        final_result_btn = False
         with col_p2_2:
             with st.container(key="med_report_ocr_card", border=True):
+                ocr_is_ready = bool(uploaded_docs and st.session_state.get("p2_ocr_ready", False))
+                badge_label_ocr = (
+                    f"{len(uploaded_docs)} DOCUMENT(S) EXTRACTED" if ocr_is_ready
+                    else (f"{len(uploaded_docs)} FILE(S) READY — CLICK ANALYZE" if uploaded_docs else "AWAITING FILE")
+                )
                 safe_markdown(f"""
                 <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; flex-wrap: wrap; gap: 8px;">
                     <div style="display: flex; align-items: center; gap: 12px;">
@@ -8107,12 +8146,12 @@ elif st.session_state["active_panel"] == "Medical Report":
                         </div>
                         <div>
                             <b style="font-size: 1.0rem; color: var(--mm-text-primary); display: block;">{T.get("p2_ocr_title", "OCR Text Stream & Extraction")}</b>
-                            <span style="font-size: 0.80rem; color: var(--mm-text-secondary);">{T.get("p2_ocr_sub", "Upload your file above or review the extracted clinical text stream below.")}</span>
+                            <span style="font-size: 0.80rem; color: var(--mm-text-secondary);">{T.get("p2_ocr_sub", "Add optional note on the left, click 'Analyze the Report', review OCR text, then click 'Final Result'.")}</span>
                         </div>
                     </div>
                     <span style="background: {'rgba(16, 185, 129, 0.12)' if uploaded_docs else 'rgba(16, 185, 129, 0.08)'}; border: 1px solid {'rgba(16, 185, 129, 0.4)' if uploaded_docs else 'rgba(16, 185, 129, 0.25)'}; color: #059669; font-weight: 700; font-size: 0.72rem; padding: 4px 12px; border-radius: 20px; display: inline-flex; align-items: center; gap: 6px;">
                         <span style="width: 7px; height: 7px; border-radius: 50%; background: #10B981; display: inline-block;"></span>
-                        {f'{len(uploaded_docs)} DOCUMENT(S) LOADED' if uploaded_docs else 'AWAITING FILE'}
+                        {badge_label_ocr}
                     </span>
                 </div>
                 <div class="mm-ocr-info-banner" style="font-size: 0.78rem; color: var(--mm-info-banner-color, #1D4ED8); background: var(--mm-info-banner-bg, #EFF6FF); border: 1px solid var(--mm-info-banner-border, #BFDBFE); border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; display: flex; align-items: center; gap: 8px;">
@@ -8121,83 +8160,75 @@ elif st.session_state["active_panel"] == "Medical Report":
                         <line x1="12" y1="16" x2="12" y2="12"/>
                         <line x1="12" y1="8" x2="12.01" y2="8"/>
                     </svg>
-                    <span>{T.get("p2_ocr_tip", "Upload a medical document (PDF or Image) to extract clinical text using OCR. (Read-Only Copyable)")}</span>
+                    <span>{T.get("p2_ocr_tip", "After clicking 'Analyze the Report', extracted OCR text will appear here. Then click 'Final Result' below to generate the complete report.")}</span>
                 </div>
                 """)
 
-                uploaded_files_data = []
-                if uploaded_docs:
-                    per_file_cache = st.session_state.get("p2_per_file_ocr_cache", {})
-                    if not isinstance(per_file_cache, dict):
-                        per_file_cache = {}
-                    extracted_segments = []
-                    for idx_doc, up_file in enumerate(uploaded_docs, 1):
-                        doc_cache_key = f"{up_file.name}_{up_file.size}"
-                        file_bytes = up_file.getvalue()
-                        cached_item_text = per_file_cache.get(doc_cache_key)
-                        if cached_item_text is None:
-                            with st.spinner(f"Extracting clinical text from {up_file.name} ({idx_doc}/{len(uploaded_docs)})..."):
-                                try:
-                                    up_file.seek(0)
-                                except Exception:
-                                    pass
-                                cached_item_text = extract_text_from_file(up_file) or ""
-                            per_file_cache[doc_cache_key] = cached_item_text
-                        uploaded_files_data.append({
-                            "name": up_file.name,
-                            "size": up_file.size,
-                            "ext": up_file.name.lower().rsplit(".", 1)[-1] if "." in up_file.name else "",
-                            "bytes": file_bytes,
-                            "text": cached_item_text,
-                            "cache_key": doc_cache_key,
-                        })
-                        if cached_item_text.strip():
-                            extracted_segments.append(f"=== Document {idx_doc}: {up_file.name} ===\n{cached_item_text.strip()}")
-                    st.session_state["p2_per_file_ocr_cache"] = per_file_cache
-                    st.session_state["p2_uploaded_files_data"] = uploaded_files_data
-                    raw_extracted = "\n\n".join(extracted_segments)
-                    st.session_state["p2_cached_doc_text"] = raw_extracted
+                uploaded_files_data = st.session_state.get("p2_uploaded_files_data", []) if uploaded_docs else []
+                raw_extracted = st.session_state.get("p2_cached_doc_text", "") if ocr_is_ready else ""
+                doc_text_stream = ""
 
+                if uploaded_docs and ocr_is_ready:
                     if raw_extracted and raw_extracted.strip():
                         doc_text_stream = st.text_area(
                             "Extracted OCR Text Stream",
                             value=raw_extracted,
-                            height=195,
+                            height=180,
                             disabled=True,
                             label_visibility="collapsed"
                         )
                     elif any(f.get("ext") in ("png", "jpg", "jpeg") for f in uploaded_files_data):
-                        doc_text_stream = ""
                         safe_markdown("""
                         <div style="background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.35); border-radius: 8px; padding: 14px; margin-top: 4px; min-height: 90px; display: flex; flex-direction: column; justify-content: center; text-align: center; align-items: center;">
-                            <b style="color: #2563EB; font-size: 0.92rem; margin-bottom: 6px;">Medical Image Ready for Visual Scan Analysis</b>
+                            <b style="color: #2563EB; font-size: 0.92rem; margin-bottom: 6px;">Medical Image(s) Staged for Visual Scan Analysis</b>
                             <span style="font-size: 0.82rem; color: var(--mm-text-secondary); line-height: 1.45; max-width: 460px; margin: 0 auto;">
-                                No dense text stream detected on this image film (e.g., X-Ray / MRI / Scan). DocMindX Vision Localization will analyze the uploaded scan image directly when you click Analyze.
+                                Minimal printed text detected on scan image film(s). Click <b>Final Result</b> below to run DocMindX Vision Red-Circle Localization & Zoom Inspection.
                             </span>
                         </div>
                         """)
                     else:
-                        doc_text_stream = ""
                         safe_markdown("""
                         <div style="background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 8px; padding: 16px; margin-top: 4px; min-height: 100px; display: flex; flex-direction: column; justify-content: center; text-align: center; align-items: center;">
                             <b style="color: #EF4444; font-size: 0.95rem; margin-bottom: 8px; display: flex; align-items: center; justify-content: center; gap: 6px;">
-                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#EF4444" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
                                 No Valid Medical Text Detected
                             </b>
                             <span style="font-size: 0.84rem; color: var(--mm-text-secondary); line-height: 1.5; max-width: 480px; margin: 0 auto;">
-                                The uploaded file could not be read or does not contain readable clinical test parameters, doctor prescriptions, or radiology findings.<br/>
-                                Please upload a clear photo or PDF of an actual medical report, doctor prescription, or radiology document.
+                                The uploaded PDF does not contain readable clinical parameters. Please upload a clearer medical document or add your clinical note before continuing.
                             </span>
                         </div>
                         """)
-                else:
-                    st.session_state["p2_uploaded_files_data"] = []
-                    doc_text_stream = ""
+
+                    _trans_note_preview = str(st.session_state.get("p2_user_note_en", "") or "").strip()
+                    if _trans_note_preview:
+                        safe_markdown(f"""
+                        <div style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.35); border-radius: 8px; padding: 8px 12px; margin-top: 8px; font-size: 0.80rem; color: var(--mm-text-primary);">
+                            <b style="color: #059669;">Clinical Note Prepared (English):</b> {html.escape(_trans_note_preview)}
+                        </div>
+                        """)
+
+                    st.markdown("<div style='height: 8px;'></div>", unsafe_allow_html=True)
+                    final_result_btn = st.button(
+                        T.get("btn_final_result", "Final Result ->"),
+                        key="btn_p2_final_result",
+                        type="primary",
+                        use_container_width=True
+                    )
+                elif uploaded_docs:
                     st.text_area(
                         "Extracted OCR Text Stream",
                         value="",
-                        placeholder="No document uploaded yet. Please upload a PDF or Image on the left to scan real medical parameters...",
-                        height=195,
+                        placeholder=f"{len(uploaded_docs)} file(s) staged. First add any optional pain/doctor details in the text box on the left, then click 'Analyze the Report' to extract OCR details.",
+                        height=180,
+                        disabled=True,
+                        label_visibility="collapsed"
+                    )
+                else:
+                    st.session_state["p2_uploaded_files_data"] = []
+                    st.text_area(
+                        "Extracted OCR Text Stream",
+                        value="",
+                        placeholder="No document uploaded yet. Upload files & add optional note on the left, then click 'Analyze the Report'...",
+                        height=180,
                         disabled=True,
                         label_visibility="collapsed"
                     )
@@ -8376,44 +8407,42 @@ elif st.session_state["active_panel"] == "Medical Report":
                     else:
                         st.info(f"No direct ontology mapping found for '{active_bp_query}'. Try searching for generic condition or medication names.")
 
-        # Trigger Analysis & Transition to Step 3
+        # Step 2A: Clicking "Analyze the Report" extracts OCR text & translates optional patient note
         if analyze_doc_btn:
             if not uploaded_docs:
                 st.error(f" {T.get('err_no_doc_uploaded', 'Please upload one or more medical report, X-ray/MRI, or prescription documents (PDF or Image) before clicking Analyze.')}")
             else:
-                uploaded_files_data = st.session_state.get("p2_uploaded_files_data", [])
-                if not uploaded_files_data or len(uploaded_files_data) != len(uploaded_docs):
-                    per_file_cache = st.session_state.get("p2_per_file_ocr_cache", {})
-                    if not isinstance(per_file_cache, dict):
-                        per_file_cache = {}
-                    uploaded_files_data = []
-                    extracted_segments = []
-                    for idx_doc, up_file in enumerate(uploaded_docs, 1):
-                        doc_cache_key = f"{up_file.name}_{up_file.size}"
-                        file_bytes = up_file.getvalue()
-                        cached_item_text = per_file_cache.get(doc_cache_key)
-                        if cached_item_text is None:
-                            with st.spinner(f"Extracting clinical text from {up_file.name} ({idx_doc}/{len(uploaded_docs)})..."):
-                                try:
-                                    up_file.seek(0)
-                                except Exception:
-                                    pass
-                                cached_item_text = extract_text_from_file(up_file) or ""
-                            per_file_cache[doc_cache_key] = cached_item_text
-                        uploaded_files_data.append({
-                            "name": up_file.name,
-                            "size": up_file.size,
-                            "ext": up_file.name.lower().rsplit(".", 1)[-1] if "." in up_file.name else "",
-                            "bytes": file_bytes,
-                            "text": cached_item_text,
-                            "cache_key": doc_cache_key,
-                        })
-                        if cached_item_text.strip():
-                            extracted_segments.append(f"=== Document {idx_doc}: {up_file.name} ===\n{cached_item_text.strip()}")
-                    st.session_state["p2_per_file_ocr_cache"] = per_file_cache
-                    st.session_state["p2_uploaded_files_data"] = uploaded_files_data
-                    doc_text_stream = "\n\n".join(extracted_segments)
-                    st.session_state["p2_cached_doc_text"] = doc_text_stream
+                per_file_cache = st.session_state.get("p2_per_file_ocr_cache", {})
+                if not isinstance(per_file_cache, dict):
+                    per_file_cache = {}
+                uploaded_files_data = []
+                extracted_segments = []
+                for idx_doc, up_file in enumerate(uploaded_docs, 1):
+                    doc_cache_key = f"{up_file.name}_{up_file.size}"
+                    file_bytes = up_file.getvalue()
+                    cached_item_text = per_file_cache.get(doc_cache_key)
+                    if cached_item_text is None:
+                        with st.spinner(f"Extracting clinical text from {up_file.name} ({idx_doc}/{len(uploaded_docs)})..."):
+                            try:
+                                up_file.seek(0)
+                            except Exception:
+                                pass
+                            cached_item_text = extract_text_from_file(up_file) or ""
+                        per_file_cache[doc_cache_key] = cached_item_text
+                    uploaded_files_data.append({
+                        "name": up_file.name,
+                        "size": up_file.size,
+                        "ext": up_file.name.lower().rsplit(".", 1)[-1] if "." in up_file.name else "",
+                        "bytes": file_bytes,
+                        "text": cached_item_text,
+                        "cache_key": doc_cache_key,
+                    })
+                    if cached_item_text.strip():
+                        extracted_segments.append(f"=== Document {idx_doc}: {up_file.name} ===\n{cached_item_text.strip()}")
+                st.session_state["p2_per_file_ocr_cache"] = per_file_cache
+                st.session_state["p2_uploaded_files_data"] = uploaded_files_data
+                doc_text_stream = "\n\n".join(extracted_segments)
+                st.session_state["p2_cached_doc_text"] = doc_text_stream
 
                 raw_note = str(st.session_state.get("p2_user_note_raw", "") or "").strip()
                 translated_note = ""
@@ -8422,24 +8451,38 @@ elif st.session_state["active_panel"] == "Medical Report":
                         note_res = translate_clinical_note_to_english(raw_note)
                         translated_note = str(note_res.get("english") or raw_note).strip()
                 st.session_state["p2_user_note_en"] = translated_note
+                st.session_state["p2_ocr_ready"] = True
+                st.rerun()
 
-                has_image_files = any(
-                    f.get("ext", "") in ("png", "jpg", "jpeg") for f in uploaded_files_data
-                )
-                if (not doc_text_stream or not doc_text_stream.strip()) and not translated_note and not has_image_files:
-                    st.warning("No valid medical test parameters, doctor prescriptions, or radiological findings were found in the uploaded files. Please upload a clear photo or PDF of an actual medical report, doctor prescription, or X-ray scan.")
-                else:
-                    combined_doc_names = ", ".join(f["name"] for f in uploaded_files_data) if uploaded_files_data else "Medical Document"
-                    if len(combined_doc_names) > 90 and len(uploaded_files_data) > 1:
-                        combined_doc_names = f"{uploaded_files_data[0]['name']} (+{len(uploaded_files_data) - 1} more)"
-                    st.session_state["p2_step"] = 3
-                    st.session_state["p2_doc_type_choice"] = "auto_detect"
-                    st.session_state["p2_doc_text_stream"] = doc_text_stream
-                    st.session_state["p2_doc_name"] = combined_doc_names
-                    st.session_state["p2_age"] = age_for_report
-                    st.session_state["p2_gender"] = gender_for_report
-                    st.session_state["p2_deep_ai_chat"] = []
-                    st.rerun()
+        # Step 2B: Clicking "Final Result" below OCR text generates the final report & visual scan localization
+        if final_result_btn:
+            uploaded_files_data = st.session_state.get("p2_uploaded_files_data", [])
+            doc_text_stream = st.session_state.get("p2_cached_doc_text", "")
+            raw_note = str(st.session_state.get("p2_user_note_raw", "") or "").strip()
+            translated_note = ""
+            if raw_note:
+                with st.spinner("Translating patient clinical notes into English..."):
+                    note_res = translate_clinical_note_to_english(raw_note)
+                    translated_note = str(note_res.get("english") or raw_note).strip()
+            st.session_state["p2_user_note_en"] = translated_note
+
+            has_image_files = any(
+                f.get("ext", "") in ("png", "jpg", "jpeg") for f in uploaded_files_data
+            )
+            if (not doc_text_stream or not doc_text_stream.strip()) and not translated_note and not has_image_files:
+                st.warning("No valid medical test parameters, doctor prescriptions, or radiological findings were found in the uploaded files. Please upload a clear photo or PDF of an actual medical report, doctor prescription, or X-ray scan.")
+            else:
+                combined_doc_names = ", ".join(f["name"] for f in uploaded_files_data) if uploaded_files_data else "Medical Document"
+                if len(combined_doc_names) > 90 and len(uploaded_files_data) > 1:
+                    combined_doc_names = f"{uploaded_files_data[0]['name']} (+{len(uploaded_files_data) - 1} more)"
+                st.session_state["p2_step"] = 3
+                st.session_state["p2_doc_type_choice"] = "auto_detect"
+                st.session_state["p2_doc_text_stream"] = doc_text_stream
+                st.session_state["p2_doc_name"] = combined_doc_names
+                st.session_state["p2_age"] = age_for_report
+                st.session_state["p2_gender"] = gender_for_report
+                st.session_state["p2_deep_ai_chat"] = []
+                st.rerun()
 
 
     # ----------------- STEP 3: RESULTS & DIAGNOSTIC EVALUATION -----------------
@@ -8458,11 +8501,12 @@ elif st.session_state["active_panel"] == "Medical Report":
             st.session_state["p2_user_note_en"] = patient_note_en
 
         # Smart Clinical Pre-check & Auto-Recovery with Session Caching:
-        # Prevents re-scanning on theme switch, download, or tab navigation.
+        # Core extraction hash intentionally excludes UI lang_code so switching English/Hindi/Gujarati
+        # NEVER re-runs LLMs or alters findings count, severity, or visual localization.
         import hashlib, base64
         files_sig = "|".join(f"{f.get('name', '')}:{f.get('size', 0)}" for f in uploaded_files_data)
         p2_scan_hash = hashlib.md5(
-            f"{doc_name}_{files_sig}_{len(doc_text_stream)}_{age_for_report}_{gender_for_report}_{lang_code}_{patient_note_en}".encode("utf-8")
+            f"{doc_name}_{files_sig}_{len(doc_text_stream)}_{age_for_report}_{gender_for_report}_{patient_note_en}".encode("utf-8")
         ).hexdigest()
         p2_scan_cache_key = f"p2_analysis_eval_{p2_scan_hash}"
         p2_breakdown_hash = hashlib.md5(
@@ -8475,6 +8519,7 @@ elif st.session_state["active_panel"] == "Medical Report":
         rad_res = None
         comb_res = None
         annotated_images = []
+        clinical_references = []
         is_prescription = False
         is_imaging = False
         is_other = False
@@ -8495,6 +8540,7 @@ elif st.session_state["active_panel"] == "Medical Report":
             lab_res = cached_eval.get("lab_res")
             comb_res = cached_eval.get("comb_res")
             annotated_images = cached_eval.get("annotated_images", [])
+            clinical_references = cached_eval.get("clinical_references", [])
             detected_label = cached_eval.get("detected_label", "")
         else:
             analysis_placeholder = st.empty()
@@ -8558,36 +8604,40 @@ elif st.session_state["active_panel"] == "Medical Report":
                         "lipid", "cholesterol", "bilirubin", "reference range", "mg/dl", "g/dl", "u/l"
                     ])
 
+                    note_rad_hint = any(
+                        k in (patient_note_en or "").lower()
+                        for k in ["x-ray", "xray", "mri", "ct scan", "ultrasound", "usg", "radiograph", "fracture", "crack", "bone", "dislocation", "swollen", "slipped"]
+                    )
                     if v_type == "radiology" or (has_rad_kw and not has_lab_kw and not has_presc_kw):
-                        f_rad = radiology_analyzer.analyze_imaging_report(eff_text, user_lang=lang_code)
+                        f_rad = radiology_analyzer.analyze_imaging_report(eff_text, user_lang="en")
                         if f_rad.get("total_findings", 0) > 0 or f_rad.get("is_valid_radiology_report"):
                             chosen_cat = "radiology"
 
                     if not chosen_cat and (v_type == "prescription" or has_presc_kw) and (file_text or "").strip():
-                        f_presc = prescription_analyzer.parse_prescription_text(file_text)
+                        f_presc = prescription_analyzer.parse_prescription_text(file_text, age_group=age_for_report)
                         if f_presc.get("total_medicines_identified", 0) > 0:
                             chosen_cat = "prescription"
 
                     if not chosen_cat and (v_type == "lab" or has_lab_kw):
-                        f_lab = lab_analyzer.parse_and_evaluate(eff_text, age_group=age_for_report, gender=gender_for_report, lang=lang_code)
+                        f_lab = lab_analyzer.parse_and_evaluate(eff_text, age_group=age_for_report, gender=gender_for_report, lang="en")
                         if f_lab.get("total_tests_detected", 0) > 0:
                             chosen_cat = "lab"
 
                     if not chosen_cat:
                         if f_rad is None:
-                            f_rad = radiology_analyzer.analyze_imaging_report(eff_text, user_lang=lang_code)
+                            f_rad = radiology_analyzer.analyze_imaging_report(eff_text, user_lang="en")
                         if f_rad.get("total_findings", 0) > 0:
                             chosen_cat = "radiology"
 
                     if not chosen_cat and (file_text or "").strip():
                         if f_presc is None:
-                            f_presc = prescription_analyzer.parse_prescription_text(file_text)
+                            f_presc = prescription_analyzer.parse_prescription_text(file_text, age_group=age_for_report)
                         if f_presc.get("total_medicines_identified", 0) > 0:
                             chosen_cat = "prescription"
 
                     if not chosen_cat:
                         if f_lab is None:
-                            f_lab = lab_analyzer.parse_and_evaluate(eff_text, age_group=age_for_report, gender=gender_for_report, lang=lang_code)
+                            f_lab = lab_analyzer.parse_and_evaluate(eff_text, age_group=age_for_report, gender=gender_for_report, lang="en")
                         if f_lab.get("total_tests_detected", 0) > 0:
                             chosen_cat = "lab"
 
@@ -8608,11 +8658,19 @@ elif st.session_state["active_panel"] == "Medical Report":
                     )
                     if ann_res.get("has_abnormality") and ann_res.get("annotated_bytes"):
                         ann_b64 = base64.b64encode(ann_res["annotated_bytes"]).decode("ascii")
+                        zoom_b = ann_res.get("zoomed_bytes")
+                        zoom_b64 = base64.b64encode(zoom_b).decode("ascii") if zoom_b else ""
                         annotated_images.append({
                             "filename": file_name,
+                            "has_abnormality": True,
+                            "is_imaging_scan": True,
                             "regions": ann_res.get("regions", []),
                             "annotated_b64": ann_b64,
                             "annotated_bytes": ann_res["annotated_bytes"],
+                            "zoomed_b64": zoom_b64,
+                            "zoomed_bytes": zoom_b,
+                            "original_b64": "",
+                            "original_bytes": None,
                         })
                         if not chosen_cat:
                             chosen_cat = "radiology"
@@ -8623,20 +8681,59 @@ elif st.session_state["active_panel"] == "Medical Report":
                                 "overall_severity": "Moderate",
                                 "summary": f"Visual radiology localization completed for {file_name}.",
                             }
+                        visual_findings = [
+                            {
+                                "structure": r.get("anatomical_region") or "Focal Region",
+                                "finding": r.get("label") or "Localized Abnormality",
+                                "severity": r.get("severity") or "Moderate",
+                                "clinical_notes": r.get("description") or "Localized visually on scan image.",
+                            }
+                            for r in ann_res.get("regions", [])
+                        ]
+                        for vf in visual_findings:
+                            if vf.get("severity"):
+                                rad_severities.append(vf["severity"])
                         if not f_rad.get("findings"):
-                            f_rad["findings"] = [
-                                {
-                                    "structure": r.get("anatomical_region") or "Focal Region",
-                                    "finding": r.get("label") or "Localized Abnormality",
-                                    "severity": r.get("severity") or "Moderate",
-                                    "clinical_notes": r.get("description") or "Localized visually on scan image.",
-                                }
-                                for r in ann_res.get("regions", [])
-                            ]
-                            f_rad["total_findings"] = len(f_rad["findings"])
+                            f_rad["findings"] = visual_findings
+                        else:
+                            # Merge localized visual findings alongside text findings
+                            existing_names = {str(x.get("finding", "")).lower() for x in f_rad["findings"]}
+                            for vf in visual_findings:
+                                if str(vf.get("finding", "")).lower() not in existing_names:
+                                    f_rad["findings"].append(vf)
+                        f_rad["total_findings"] = len(f_rad["findings"])
+                    elif (ann_res.get("is_imaging_scan") or chosen_cat == "radiology") and ann_res.get("original_bytes"):
+                        # Normal scan among multi-image upload: keep 1 clean reviewed scan (no fake red circle)
+                        orig_b64 = base64.b64encode(ann_res["original_bytes"]).decode("ascii")
+                        annotated_images.append({
+                            "filename": file_name,
+                            "has_abnormality": False,
+                            "is_imaging_scan": True,
+                            "regions": [],
+                            "annotated_b64": "",
+                            "annotated_bytes": None,
+                            "zoomed_b64": "",
+                            "zoomed_bytes": None,
+                            "original_b64": orig_b64,
+                            "original_bytes": ann_res["original_bytes"],
+                        })
+                        if not chosen_cat:
+                            chosen_cat = "radiology"
+                            f_rad = f_rad or {
+                                "is_valid_radiology_report": True,
+                                "findings": [{
+                                    "structure": file_name,
+                                    "finding": "No Focal Abnormality Localized",
+                                    "severity": "Normal",
+                                    "clinical_notes": "Visual scan screening detected no focal abnormality.",
+                                }],
+                                "total_findings": 1,
+                                "overall_severity": "Normal",
+                                "summary": f"No focal abnormality detected in {file_name}.",
+                            }
 
                 if not chosen_cat and eff_text:
-                    f_gen = general_doc_analyzer.parse_and_evaluate(eff_text, age_group=age_for_report, gender=gender_for_report, lang=lang_code)
+                    f_gen = general_doc_analyzer.parse_and_evaluate(eff_text, age_group=age_for_report, gender=gender_for_report, lang="en")
                     chosen_cat = "general"
 
                 # Accumulate findings into typed buckets
@@ -8692,8 +8789,12 @@ elif st.session_state["active_panel"] == "Medical Report":
             if merged_gen_findings:
                 active_buckets.append("general")
 
-            sev_order = {"Emergency": 4, "High": 3, "Medium": 2, "Moderate": 2, "Low": 1, "Normal": 0}
-            best_rad_sev = max(rad_severities, key=lambda s: sev_order.get(s, 0), default="Normal")
+            sev_order = {"Emergency": 4, "Critical": 4, "High": 3, "Medium": 2, "Moderate": 2, "Low": 1, "Normal": 0}
+            for rf in merged_rad_findings:
+                rf_s = str(rf.get("severity", "")).strip().capitalize()
+                if rf_s in sev_order:
+                    rad_severities.append(rf_s)
+            best_rad_sev = max(rad_severities, key=lambda s: sev_order.get(str(s).strip().capitalize(), 0), default="Normal")
 
             if len(active_buckets) > 1:
                 is_combined = True
@@ -8779,6 +8880,19 @@ elif st.session_state["active_panel"] == "Medical Report":
                 }
                 detected_label = gen_res["document_title"]
 
+            # Enrich report findings with verified NIH MedlinePlus & BioPortal clinical references (cached once)
+            _ref_findings = (
+                (comb_res or {}).get("findings", []) if is_combined
+                else (rad_res or {}).get("findings", []) if is_imaging
+                else (lab_res or {}).get("findings", []) if is_lab
+                else (gen_res or {}).get("findings", [])
+            )
+            clinical_references = fetch_verified_clinical_references(
+                findings=_ref_findings,
+                patient_note_en=patient_note_en,
+                max_terms=3
+            )
+
             # Cache serialized evaluation (without raw bytes where avoidable; keep annotated_images in session cache)
             st.session_state[p2_scan_cache_key] = {
                 "is_prescription": is_prescription,
@@ -8792,6 +8906,7 @@ elif st.session_state["active_panel"] == "Medical Report":
                 "lab_res": lab_res,
                 "comb_res": comb_res,
                 "annotated_images": annotated_images,
+                "clinical_references": clinical_references,
                 "detected_label": detected_label
             }
             analysis_placeholder.empty()
@@ -8834,8 +8949,12 @@ elif st.session_state["active_panel"] == "Medical Report":
         _serializable_ann_imgs = [
             {
                 "filename": a.get("filename", "scan.jpg"),
+                "has_abnormality": bool(a.get("has_abnormality", False)),
+                "is_imaging_scan": bool(a.get("is_imaging_scan", True)),
                 "regions": a.get("regions", []),
                 "annotated_b64": a.get("annotated_b64", ""),
+                "zoomed_b64": a.get("zoomed_b64", ""),
+                "original_b64": a.get("original_b64", ""),
             }
             for a in (annotated_images or [])
         ]
@@ -8859,6 +8978,7 @@ elif st.session_state["active_panel"] == "Medical Report":
                         gender=gender_for_report,
                         lang=lang_code,
                         patient_note_en=patient_note_en,
+                        clinical_references=clinical_references,
                     )
                     st.session_state[comb_cache_key] = comb_breakdown
             else:
@@ -8896,6 +9016,7 @@ elif st.session_state["active_panel"] == "Medical Report":
                 patient_note_en=patient_note_en,
                 patient_note_raw=patient_note_raw,
                 annotated_images=annotated_images,
+                clinical_references=clinical_references,
             )
 
             curr_auth_user = auth_ui.get_current_user()
@@ -9000,13 +9121,17 @@ elif st.session_state["active_panel"] == "Medical Report":
                             age_group=age_for_report,
                             gender=gender_for_report,
                             lang=lang_code,
-                            patient_note_en=patient_note_en
+                            patient_note_en=patient_note_en,
+                            clinical_references=clinical_references
                         )
                         st.session_state[rx_cache_key] = rx_breakdown
                 else:
                     rx_breakdown = st.session_state[rx_cache_key]
 
-                warn_count = sum(1 for m in presc_res.get("medicines", []) if "warning" in m.get("info", {}).get("warnings", "").lower() or "caution" in m.get("info", {}).get("warnings", "").lower())
+                warn_count = sum(
+                    1 for m in presc_res.get("medicines", [])
+                    if m.get("ddi_alerts") or "warning" in m.get("info", {}).get("warnings", "").lower() or "caution" in m.get("info", {}).get("warnings", "").lower() or "interaction" in m.get("info", {}).get("warnings", "").lower()
+                )
                 kpi_data = {
                     "card1": {
                         "label": "TOTAL MEDICINES IDENTIFIED",
@@ -9039,7 +9164,8 @@ elif st.session_state["active_panel"] == "Medical Report":
                     lang_code=lang_code,
                     patient_note_en=patient_note_en,
                     patient_note_raw=patient_note_raw,
-                    annotated_images=annotated_images
+                    annotated_images=annotated_images,
+                    clinical_references=clinical_references
                 )
 
                 # Auto-persist complete Prescription record
@@ -9159,14 +9285,24 @@ elif st.session_state["active_panel"] == "Medical Report":
                             age_group=age_for_report,
                             gender=gender_for_report,
                             lang=lang_code,
-                            patient_note_en=patient_note_en
+                            patient_note_en=patient_note_en,
+                            clinical_references=clinical_references
                         )
                         st.session_state[rad_cache_key] = rad_breakdown
                 else:
                     rad_breakdown = st.session_state[rad_cache_key]
 
                 sev_status = rad_res.get("overall_severity", "Normal")
-                acute_count = sum(1 for f in rad_res.get("findings", []) if f.get("severity") in ["High", "Emergency", "Medium", "Moderate"])
+                acute_count = sum(
+                    1 for f in rad_res.get("findings", [])
+                    if str(f.get("severity", "")).strip().lower() in ("high", "emergency", "critical", "medium", "moderate")
+                )
+                if acute_count > 0 and str(sev_status).strip().lower() in ("normal", "low", "unknown", ""):
+                    has_high_rad = any(
+                        str(f.get("severity", "")).strip().lower() in ("high", "emergency", "critical")
+                        for f in rad_res.get("findings", [])
+                    )
+                    sev_status = "High" if has_high_rad else "Moderate"
                 kpi_data = {
                     "card1": {
                         "label": "TOTAL IMAGING FINDINGS",
@@ -9199,7 +9335,8 @@ elif st.session_state["active_panel"] == "Medical Report":
                     lang_code=lang_code,
                     patient_note_en=patient_note_en,
                     patient_note_raw=patient_note_raw,
-                    annotated_images=annotated_images
+                    annotated_images=annotated_images,
+                    clinical_references=clinical_references
                 )
 
                 # Auto-persist complete Radiology record
@@ -9323,7 +9460,8 @@ elif st.session_state["active_panel"] == "Medical Report":
                             age_group=age_for_report,
                             gender=gender_for_report,
                             lang=lang_code,
-                            patient_note_en=patient_note_en
+                            patient_note_en=patient_note_en,
+                            clinical_references=clinical_references
                         )
                         st.session_state[gen_cache_key] = gen_breakdown
                 else:
@@ -9361,7 +9499,8 @@ elif st.session_state["active_panel"] == "Medical Report":
                     lang_code=lang_code,
                     patient_note_en=patient_note_en,
                     patient_note_raw=patient_note_raw,
-                    annotated_images=annotated_images
+                    annotated_images=annotated_images,
+                    clinical_references=clinical_references
                 )
 
                 # Auto-persist complete General Clinical record
@@ -9488,7 +9627,8 @@ elif st.session_state["active_panel"] == "Medical Report":
                             age_group=age_for_report,
                             gender=gender_for_report,
                             lang=lang_code,
-                            patient_note_en=patient_note_en
+                            patient_note_en=patient_note_en,
+                            clinical_references=clinical_references
                         )
                         st.session_state[lab_cache_key] = lab_breakdown
                 else:
@@ -9526,7 +9666,8 @@ elif st.session_state["active_panel"] == "Medical Report":
                     lang_code=lang_code,
                     patient_note_en=patient_note_en,
                     patient_note_raw=patient_note_raw,
-                    annotated_images=annotated_images
+                    annotated_images=annotated_images,
+                    clinical_references=clinical_references
                 )
 
                 # Auto-persist complete Lab record
@@ -10805,6 +10946,7 @@ elif st.session_state["active_panel"] == "About":
             "tab_diseases": "100+ Major Indian Diseases",
             "tab_datasources": "Authentic Data Sources & Live APIs",
             "tab_features": "Architecture, Security & Privacy",
+            "tab_how_to_work": "How to Work",
             "tab_support": "Customer Support & Helpdesk",
             # Models Tab
             "ml_title": "1. Clinical Disease Prediction Model (Local Engine)",
@@ -10917,6 +11059,7 @@ elif st.session_state["active_panel"] == "About":
             "tab_diseases": "भारत की 100+ प्रमुख बीमारियां",
             "tab_datasources": "प्रामाणिक डेटा स्रोत व लाइव APIs",
             "tab_features": "आर्किटेक्चर, सुरक्षा व प्राइवेसी",
+            "tab_how_to_work": "कैसे काम करता है (How to Work)",
             "tab_support": "ग्राहक सहायता एवं हेल्पडेस्क (Customer Support)",
             # Models Tab
             "ml_title": "1. क्लिनिकल डिजीज प्रेडिक्शन मॉडल (लोकल इंजन)",
@@ -11029,6 +11172,7 @@ elif st.session_state["active_panel"] == "About":
             "tab_diseases": "ભારતના 100+ મુખ્ય રોગો",
             "tab_datasources": "અધિકૃત ડેટા સ્ત્રોતો અને Live APIs",
             "tab_features": "આર્કિટેક્ચર, સુરક્ષા અને પ્રાઇવસી",
+            "tab_how_to_work": "કેવી રીતે કામ કરે છે (How to Work)",
             "tab_support": "ગ્રાહક સહાય અને હેલ્પડેસ્ક (Customer Support)",
             # Models Tab
             "ml_title": "1. ક્લિનિકલ રોગ અનુમાન મોડેલ (લોકલ એન્જિન)",
@@ -11373,12 +11517,13 @@ elif st.session_state["active_panel"] == "About":
     </div>
     """, unsafe_allow_html=True)
 
-    # 2. Main About Tabs (5 Comprehensive Tabs including Official Support)
-    tab_a1, tab_a2, tab_a3, tab_a4, tab_a5 = st.tabs([
+    # 2. Main About Tabs (6 Comprehensive Tabs including How to Work & Official Support)
+    tab_a1, tab_a2, tab_a3, tab_a4, tab_how, tab_a5 = st.tabs([
         A["tab_models"],
         A["tab_diseases"],
         A["tab_datasources"],
         A["tab_features"],
+        A.get("tab_how_to_work", "How to Work"),
         A.get("tab_support", "Customer Support & Helpdesk")
     ])
 
@@ -12164,6 +12309,175 @@ elif st.session_state["active_panel"] == "About":
                         {L.get('tag_feat_6', 'Multi-Member \u2022 Secure \u2022 Comprehensive')}
                     </div>
                 </div>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+
+    # ==================== TAB 4B: HOW TO WORK (PIPELINE, APIs & EXAMPLES) ====================
+    with tab_how:
+        _htw_title = (
+            "कैसे काम करता है (How to Work) — पूरा क्लिनिकल एल्गोरिदम, APIs और उदाहरण"
+            if lang_code == "hi" else
+            ("કેવી રીતે કામ કરે છે (How to Work) — સંપૂર્ણ ક્લિનિકલ એલ્ગોરિધમ, APIs અને ઉદાહરણો"
+             if lang_code == "gu" else
+             "How to Work — Complete Clinical Architecture, API Pipeline & Examples")
+        )
+        _htw_sub = (
+            "हेल्थ असेसमेंट (Main Section) और मेडिकल रिपोर्ट / X-Ray / प्रिस्क्रिप्शन स्कैन दोनों कैसे काम करते हैं, कौन-सा डेटासेट और API कहाँ लगता है।"
+            if lang_code == "hi" else
+            ("હેલ્થ એસેસમેન્ટ (Main Section) અને મેડિકલ રિપોર્ટ / X-Ray / પ્રિસ્ક્રિપ્શન સ્કેન બંને કેવી રીતે કામ કરે છે, કયો ડેટાસેટ અને API ક્યાં વપરાય છે."
+             if lang_code == "gu" else
+             "Step-by-step execution flow for both Health Assessment and Medical Report Scanner, showing every local engine, external API, safety check, and real worked examples.")
+        )
+        st.markdown(f"""
+        <div class="mm-card" style="border-left: 5px solid #2563EB; border-radius: 16px; padding: 22px 26px; margin-bottom: 18px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px;">
+                <div style="display: flex; align-items: center; gap: 14px;">
+                    <div style="width: 48px; height: 48px; border-radius: 12px; background: rgba(37, 99, 235, 0.1); border: 1.5px solid rgba(37, 99, 235, 0.25); display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+                        </svg>
+                    </div>
+                    <div>
+                        <b style="font-size: 1.22rem; color: var(--mm-text-primary); display: block; line-height: 1.3;">{_htw_title}</b>
+                        <span style="font-size: 0.84rem; color: var(--mm-text-secondary); margin-top: 2px; display: block;">{_htw_sub}</span>
+                    </div>
+                </div>
+                <span style="background: rgba(16, 185, 129, 0.10); border: 1px solid rgba(16, 185, 129, 0.35); color: #059669; font-weight: 800; font-size: 0.72rem; padding: 5px 12px; border-radius: 20px;">
+                    HYBRID LOCAL ML + LIVE CLINICAL APIs
+                </span>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+
+        # Card 1: Main Section (Health Assessment Workflow + Worked Example)
+        st.markdown("""
+        <div class="mm-card" style="border: 1px solid var(--mm-border-color); border-radius: 14px; padding: 20px 22px; margin-bottom: 16px; background: var(--mm-card-bg);">
+            <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
+                <div style="display: flex; align-items: center; gap: 10px;">
+                    <span style="width: 24px; height: 24px; border-radius: 50%; background: #2563EB; color: #FFFFFF; display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 0.78rem;">1</span>
+                    <b style="font-size: 1.06rem; color: var(--mm-text-primary);">Main Section — Health Assessment Pipeline (Step 1 to Step 4)</b>
+                </div>
+                <span style="background: rgba(37, 99, 235, 0.08); border: 1px solid rgba(37, 99, 235, 0.25); color: #2563EB; font-size: 0.72rem; font-weight: 700; padding: 3px 10px; border-radius: 12px;">BioPortal • NLM • WHO ICD-11 • OpenFDA • DailyMed</span>
+            </div>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 14px;">
+                <div style="background: rgba(59, 130, 246, 0.05); border: 1px solid rgba(59, 130, 246, 0.22); border-radius: 10px; padding: 12px 14px;">
+                    <b style="font-size: 0.86rem; color: #2563EB; display: block; margin-bottom: 4px;">A. Multilingual Symptom Extraction &amp; Negation</b>
+                    <span style="font-size: 0.80rem; color: var(--mm-text-secondary); line-height: 1.5;">
+                        Supports English, Hindi, Gujarati, Hinglish, Gujlish, voice, and photos. <b>Gemini / Groq AI</b> + local <b>Canonical Normalizer (280 symptoms)</b> separate positive symptoms from denied clauses (e.g., <i>"no fever"</i>) and match explicit condition names (typos included via fuzzy dataset matching) without inventing symptoms.
+                    </span>
+                </div>
+                <div style="background: rgba(16, 185, 129, 0.05); border: 1px solid rgba(16, 185, 129, 0.22); border-radius: 10px; padding: 12px 14px;">
+                    <b style="font-size: 0.86rem; color: #059669; display: block; margin-bottom: 4px;">B. Biomedical APIs + Local Triage Inference</b>
+                    <span style="font-size: 0.80rem; color: var(--mm-text-secondary); line-height: 1.5;">
+                        <b>BioPortal NCBO</b> (SNOMED-CT/LOINC) &amp; <b>NLM Clinical Tables</b> enrich English concepts. <b>Random Forest (model.pkl)</b> + <b>Weighted Bipartite Graph (393 mappings)</b> + <b>85 Major Diseases KB</b> score conditions with strict Gender, Age, Anatomy &amp; Red-Flag safety gates, then verify codes via <b>WHO ICD-11</b>.
+                    </span>
+                </div>
+                <div style="background: rgba(139, 92, 246, 0.05); border: 1px solid rgba(139, 92, 246, 0.22); border-radius: 10px; padding: 12px 14px;">
+                    <b style="font-size: 0.86rem; color: #7C3AED; display: block; margin-bottom: 4px;">C. Drug Safety Interlocks &amp; Care Plan</b>
+                    <span style="font-size: 0.80rem; color: var(--mm-text-secondary); line-height: 1.5;">
+                        <b>ClinicalSafetyRulesEngine</b> blocks contraindicated drugs across Allergies, Chronic Conditions, Age/Pregnancy, and Drug-Drug Interactions. Safe candidates are verified via <b>OpenFDA</b> &amp; <b>DailyMed NIH</b>, with instant multi-script <b>PDF export</b> (English/Hindi/Gujarati).
+                    </span>
+                </div>
+            </div>
+            <div style="background: rgba(245, 158, 11, 0.06); border: 1px solid rgba(245, 158, 11, 0.3); border-left: 4px solid #F59E0B; border-radius: 10px; padding: 12px 14px; font-size: 0.81rem; color: var(--mm-text-primary); line-height: 1.55;">
+                <b style="color: #D97706;">Worked Example (Health Assessment):</b> Patient enters <i>"pet me tezz dard aur ulti 2 din se, bukhar nahi hai"</i> (Age: 21–30, Male, Allergy: Penicillin) →
+                <b>(1)</b> Normalizer maps <b>Abdominal Pain</b> + <b>Vomiting</b> &amp; isolates <b>Fever = Absent</b> (suppresses fever diseases) →
+                <b>(2)</b> BioPortal + NLM + Bipartite Graph rank GI candidates &amp; validate ICD codes via WHO ICD-11 →
+                <b>(3)</b> Safety Engine blocks Penicillin-class drugs &amp; checks DDIs →
+                <b>(4)</b> OpenFDA verifies safe OTC/supportive plan; switching UI language between English/Hindi/Gujarati translates guidance text while locking exact conditions &amp; medicines.
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+
+        # Card 2: Medical Report Scanner Pipeline + Worked Examples
+        st.markdown("""
+        <div class="mm-card" style="border: 1px solid var(--mm-border-color); border-radius: 14px; padding: 20px 22px; margin-bottom: 16px; background: var(--mm-card-bg);">
+            <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
+                <div style="display: flex; align-items: center; gap: 10px;">
+                    <span style="width: 24px; height: 24px; border-radius: 50%; background: #10B981; color: #FFFFFF; display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 0.78rem;">2</span>
+                    <b style="font-size: 1.06rem; color: var(--mm-text-primary);">Medical Report, X-Ray / MRI &amp; Prescription Scanner Pipeline</b>
+                </div>
+                <span style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.25); color: #059669; font-size: 0.72rem; font-weight: 700; padding: 3px 10px; border-radius: 12px;">OCR • Vision Localization • MedlinePlus • OpenFDA • DailyMed</span>
+            </div>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 14px;">
+                <div style="background: rgba(59, 130, 246, 0.05); border: 1px solid rgba(59, 130, 246, 0.22); border-radius: 10px; padding: 12px 14px;">
+                    <b style="font-size: 0.86rem; color: #2563EB; display: block; margin-bottom: 4px;">Stage 1 — Multi-Upload + Note + "Analyze the Report"</b>
+                    <span style="font-size: 0.80rem; color: var(--mm-text-secondary); line-height: 1.5;">
+                        Upload multiple PDFs/Images first and add an optional clinical note (pain site, injury, doctor remarks) in any language. Clicking <b>Analyze the Report</b> triggers <b>PDF Stream + Tesseract + Gemini Vision OCR</b> and translates your note into clean clinical English.
+                    </span>
+                </div>
+                <div style="background: rgba(239, 68, 68, 0.05); border: 1px solid rgba(239, 68, 68, 0.22); border-radius: 10px; padding: 12px 14px;">
+                    <b style="font-size: 0.86rem; color: #DC2626; display: block; margin-bottom: 4px;">Stage 2 — "Final Result" &amp; Visual Red-Circle Localization</b>
+                    <span style="font-size: 0.80rem; color: var(--mm-text-secondary); line-height: 1.5;">
+                        Each file is classified deterministically (<code>temperature=0.0</code>) as <b>Radiology</b>, <b>Lab Report</b>, <b>Prescription</b>, or <b>Combined</b>. Abnormal radiology scans output <b>2 images</b> (Red-Circled Full + Zoomed Injury Close-Up); normal scans output <b>1 reviewed image</b> (e.g., 3 abnormal = 6 images; 2 abnormal + 1 normal = 5 images).
+                    </span>
+                </div>
+                <div style="background: rgba(16, 185, 129, 0.05); border: 1px solid rgba(16, 185, 129, 0.22); border-radius: 10px; padding: 12px 14px;">
+                    <b style="font-size: 0.86rem; color: #059669; display: block; margin-bottom: 4px;">Stage 3 — References, DDI Alerts, Language Lock &amp; PDF</b>
+                    <span style="font-size: 0.80rem; color: var(--mm-text-secondary); line-height: 1.5;">
+                        <b>NIH MedlinePlus</b> &amp; <b>BioPortal</b> attach verified definitions; prescriptions run <b>OpenFDA + DailyMed + Pairwise DDI</b> alerts. Core findings stay <b>100% locked across English/Hindi/Gujarati switches</b>. UI shows compact thumbnails with Zoom/Download popups, while downloaded PDFs embed large scan images at the end.
+                    </span>
+                </div>
+            </div>
+            <div style="background: rgba(16, 185, 129, 0.06); border: 1px solid rgba(16, 185, 129, 0.3); border-left: 4px solid #10B981; border-radius: 10px; padding: 12px 14px; font-size: 0.81rem; color: var(--mm-text-primary); line-height: 1.55;">
+                <b style="color: #059669;">Worked Examples (Report Scan):</b><br/>
+                • <b>X-Ray Trauma Example:</b> User uploads 3 hand/leg X-Ray photos + Hindi/Gujarati note <i>"slip hone par haath me sujan aur movement band"</i> → Note translates to English → Click <b>Analyze the Report</b> then <b>Final Result</b> → If 2 scans show focal fracture/crack and 1 is normal, UI &amp; PDF show <b>5 Visual Images</b> (2 Red-Circled + 2 Zoomed Close-Ups + 1 Normal Reviewed Scan), trauma severity syncs accurately, and MedlinePlus links fracture care.<br/>
+                • <b>Prescription Safety Example:</b> Prescription lists <i>Tab Warfarin 5mg</i> + <i>Tab Aspirin 75mg</i> → OpenFDA/DailyMed verify drug labels &amp; <code>ClinicalSafetyRulesEngine</code> raises an immediate bleeding-risk <b>Pairwise DDI Caution</b>.
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+
+        # Card 3: Complete API & Dataset Routing Map
+        st.markdown("""
+        <div class="mm-card" style="border: 1px solid var(--mm-border-color); border-radius: 14px; padding: 20px 22px; margin-bottom: 16px; background: var(--mm-card-bg);">
+            <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 12px;">
+                <span style="width: 24px; height: 24px; border-radius: 50%; background: #7C3AED; color: #FFFFFF; display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 0.78rem;">3</span>
+                <b style="font-size: 1.06rem; color: var(--mm-text-primary);">System-to-API &amp; Dataset Mapping (Where Each Technology Runs)</b>
+            </div>
+            <div style="overflow-x: auto; border: 1px solid var(--mm-border-color); border-radius: 10px;">
+                <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 0.81rem;">
+                    <thead>
+                        <tr style="background: rgba(37, 99, 235, 0.08);">
+                            <th style="padding: 10px 12px; border-bottom: 1px solid var(--mm-border-color);">Feature / Pipeline Stage</th>
+                            <th style="padding: 10px 12px; border-bottom: 1px solid var(--mm-border-color);">Local Engine / Clinical Dataset</th>
+                            <th style="padding: 10px 12px; border-bottom: 1px solid var(--mm-border-color);">Live External APIs</th>
+                            <th style="padding: 10px 12px; border-bottom: 1px solid var(--mm-border-color);">Offline / Fallback Behavior</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td style="padding: 9px 12px; border-bottom: 1px solid var(--mm-border-color);"><b>Multilingual Symptoms &amp; Notes</b></td>
+                            <td style="padding: 9px 12px; border-bottom: 1px solid var(--mm-border-color);">280 Symptoms Taxonomy, Alias &amp; Negation Rules (<code>canonical_concepts.py</code>)</td>
+                            <td style="padding: 9px 12px; border-bottom: 1px solid var(--mm-border-color);">Google Gemini + Groq Dual Consensus</td>
+                            <td style="padding: 9px 12px; border-bottom: 1px solid var(--mm-border-color);">100% Deterministic Regex/Fuzzy Matching</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 9px 12px; border-bottom: 1px solid var(--mm-border-color);"><b>Disease Triage &amp; Coding</b></td>
+                            <td style="padding: 9px 12px; border-bottom: 1px solid var(--mm-border-color);">Random Forest (<code>model.pkl</code>), Bipartite Graph, 85 India Major Diseases</td>
+                            <td style="padding: 9px 12px; border-bottom: 1px solid var(--mm-border-color);">BioPortal NCBO, NLM Clinical Tables, WHO ICD-11</td>
+                            <td style="padding: 9px 12px; border-bottom: 1px solid var(--mm-border-color);">Local ICD-10/11 + Gender/Age/Anatomy Gates</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 9px 12px; border-bottom: 1px solid var(--mm-border-color);"><b>Medications &amp; Prescription Safety</b></td>
+                            <td style="padding: 9px 12px; border-bottom: 1px solid var(--mm-border-color);"><code>clinical_safety_rules.py</code> (58 Contraindications, 32 DDIs, 18 Allergies)</td>
+                            <td style="padding: 9px 12px; border-bottom: 1px solid var(--mm-border-color);">US FDA OpenFDA + NIH DailyMed</td>
+                            <td style="padding: 9px 12px; border-bottom: 1px solid var(--mm-border-color);">Strict Local Contraindication &amp; Pairwise DDI Interlock</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 9px 12px; border-bottom: 1px solid var(--mm-border-color);"><b>Lab, Radiology &amp; Visual Localization</b></td>
+                            <td style="padding: 9px 12px; border-bottom: 1px solid var(--mm-border-color);">CBC/LFT/KFT Reference Ranges, Radiology &amp; Trauma Patterns, PIL Crop</td>
+                            <td style="padding: 9px 12px; border-bottom: 1px solid var(--mm-border-color);">Gemini Vision (BBox Red-Circle) + Groq + NIH MedlinePlus + BioPortal</td>
+                            <td style="padding: 9px 12px; border-bottom: 1px solid var(--mm-border-color);">Tesseract OCR + Regex Analysis (Zero Fake Circles)</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 9px 12px;"><b>PDF Export, Nearby Care &amp; Voice</b></td>
+                            <td style="padding: 9px 12px;">ReportLab Multi-Script Font Engine, 3,016 PHC Records</td>
+                            <td style="padding: 9px 12px;">Overpass OSM, Nominatim, OSRM, Google STT/gTTS</td>
+                            <td style="padding: 9px 12px;">Offline PDF with Helvetica + Noto Indic + Local PHCs</td>
+                        </tr>
+                    </tbody>
+                </table>
             </div>
         </div>
         """, unsafe_allow_html=True)
